@@ -365,6 +365,121 @@ async function run(file) {
   }
 }
 
+
+/* ---------- multi-photo 360: silhouettes -> calibrated visual hull + torus handle ---------- */
+async function run360(files) {
+  const cfg = MODES[quality];
+  const started = performance.now();
+  $("err").hidden = true;
+  $("skel").hidden = false;
+  $("dl").setAttribute("aria-disabled", "true");
+  resetStages();
+  progress(3);
+
+  setStage(0, "run");
+  const prepped = [];
+  for (const f of files.slice(0, 4)) {
+    const file = await maybeConvertHeic(f);
+    prepped.push(await prepare(file));
+  }
+  setStage(0, "done"); progress(18);
+
+  setStage(1, "run");
+  const src = [];
+  for (const p of prepped) {
+    const raw = await cutMask(p.canvas, p.w, p.h);
+    const alpha = raw && raw.mask ? raw.mask : raw;
+    const b = new Uint8Array(p.w * p.h);
+    for (let i = 0; i < b.length; i += 1) b[i] = alpha[i] ? 1 : 0;
+    src.push({ m: b, w: p.w, h: p.h, canvas: p.canvas });
+  }
+  setStage(1, "done"); progress(45);
+
+  setStage(2, "run");
+  const m360 = await import("./m360.js");
+  const fc = await import("./fuse-core.js");
+  const S = 160;
+  // the photo taken from above is the squarest silhouette; the rest are side views
+  let topIdx = -1, bestAr = 1e9;
+  src.forEach((s, i) => {
+    let minx = s.w, maxx = -1, miny = s.h, maxy = -1;
+    for (let y = 0; y < s.h; y += 1) {
+      for (let x = 0; x < s.w; x += 1) {
+        if (!s.m[y * s.w + x]) continue;
+        if (x < minx) minx = x; if (x > maxx) maxx = x;
+        if (y < miny) miny = y; if (y > maxy) maxy = y;
+      }
+    }
+    if (maxx < minx) return;
+    const ar = (maxx - minx + 1) / (maxy - miny + 1);
+    const d = Math.abs(ar - 1);
+    if (d < bestAr) { bestAr = d; topIdx = i; }
+  });
+  const sideSrc = src.filter((_, i) => i !== topIdx);
+  if (sideSrc.length < 2) throw new Error("need at least two side photos");
+  const norm = m360.normalizeShared(sideSrc.map((s) => ({ m: s.m, w: s.w, h: s.h })), S);
+  const top = topIdx >= 0 ? m360.normalizeMask(src[topIdx], S, "width") : null;
+  const cal = m360.calibrateAngles(norm, top, { R: 40, coarse: 12, refine: 6 });
+  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, angle: cal.angles[i] }));
+  const R = 64;
+  const solid = m360.carveMug(views, R, 1, top, { votes: 99, reach: 0 });
+  const bodyMesh = fc.fuseViews(views, { resolution: R, extent: 1, tolerance: 5, solid });
+  const hp = m360.handleParamsFromTop(top, 1);
+  let bodyR = 0;
+  for (let z = 0; z < R; z += 1) {
+    for (let y = 0; y < R; y += 1) {
+      for (let x = 0; x < R; x += 1) {
+        if (!solid[(z * R + y) * R + x]) continue;
+        const px = -0.5 + (x + 0.5) / R;
+        const pz = -0.5 + (z + 0.5) / R;
+        const d = Math.hypot(px, pz);
+        if (d > bodyR) bodyR = d;
+      }
+    }
+  }
+  hp.bodyRadius = bodyR;
+  hp.reach = Math.max(hp.reach, 0.09);
+  hp.spanY = 0.5;
+  const mesh = m360.appendGeometry(bodyMesh, m360.torusGeometry(hp));
+  setStage(2, "done"); progress(72);
+
+  setStage(3, "run");
+  const atlas = document.createElement("canvas");
+  const cols = 2;
+  const rows = Math.ceil(prepped.length / cols);
+  const cw = Math.max(...prepped.map((p) => p.w));
+  const ch = Math.max(...prepped.map((p) => p.h));
+  atlas.width = cw * cols;
+  atlas.height = ch * rows;
+  const ag = atlas.getContext("2d");
+  ag.fillStyle = "#808080";
+  ag.fillRect(0, 0, atlas.width, atlas.height);
+  prepped.forEach((p, i) => {
+    ag.drawImage(p.canvas, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch);
+  });
+  const tex = await textureBlob(atlas, cfg.tex || 1024);
+  const texBytes = new Uint8Array(await tex.arrayBuffer());
+  setStage(3, "done"); progress(84);
+
+  setStage(4, "run");
+  const glb = writeGlb(mesh, texBytes);
+  setStage(4, "done"); progress(94);
+
+  setStage(5, "run");
+  const url = URL.createObjectURL(glb);
+  const stats = {
+    tris: mesh.indices.length / 3,
+    bytes: glb.size,
+    ms: performance.now() - started,
+    mode: quality,
+  };
+  await showModel(url, glb, stats);
+  await setModel(mesh, atlas, stats, glb);
+  setStage(5, "done"); progress(100);
+  await saveHistory(glb, thumb(atlas), (files[0] && files[0].name) || "model-360", mesh, atlas.toDataURL("image/png"), stats);
+  $("skel").hidden = true;
+}
+
 /* ---------- viewer (three.js core only, no addons, no external HDR) ---------- */
 const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js";
 let viewer = null;
@@ -936,7 +1051,13 @@ $("themeBtn").onclick = () => {
 };
 $("pickBtn").onclick = (e) => { e.stopPropagation(); $("file").click(); };
 $("drop").onclick = () => $("file").click();
-$("file").onchange = (e) => { const f = e.target.files && e.target.files[0]; if (f) run(f); };
+$("file").onchange = (e) => {
+  const list = Array.from(e.target.files || []);
+  if (!list.length) return;
+  // one photo: the single-image pipeline, untouched. Three or four: the 360 hull.
+  if (list.length > 1) run360(list).catch(() => run(list[0]));
+  else run(list[0]);
+};
 const drop = $("drop");
 ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("hot"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("hot"); }));
