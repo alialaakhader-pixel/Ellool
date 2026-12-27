@@ -1,4 +1,4 @@
-// ELLOOL 3D — image → GLB, on-device. Same engine as mujassam/pro (commit adb1651), ELLOOL skin. No server, no keys, no uploads.
+// Lite3D Pro — image → GLB, on-device. No server, no keys, no uploads.
 import { buildMesh, depthMask } from "./mesh-core.js";
 
 const CDN = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js";
@@ -6,9 +6,9 @@ const MODEL = "Xenova/depth-anything-small-hf";
 const MAX_SIDE = 768;
 
 const MODES = {
-  fast: { segments: 96, strength: 0.55, smooth: 2, pct: 0.22, tex: 768, bevel: 0.06, frameBevel: 0.35, label: "~35k" },
-  balanced: { segments: 160, strength: 0.62, smooth: 2, pct: 0.22, tex: 1024, bevel: 0.05, frameBevel: 0.35, label: "~52k" },
-  ultra: { segments: 200, strength: 0.72, smooth: 2, pct: 0.2, tex: 1280, bevel: 0.04, frameBevel: 0.3, label: "~100k" },
+  fast: { segments: 96, strength: 0.45, smooth: 2, pct: 0.22, tex: 768, bevel: 0.06, frameBevel: 0.35, label: "~35k" },
+  balanced: { segments: 160, strength: 0.5, smooth: 2, pct: 0.22, tex: 1024, bevel: 0.05, frameBevel: 0.35, label: "~52k" },
+  ultra: { segments: 200, strength: 0.58, smooth: 2, pct: 0.2, tex: 1280, bevel: 0.04, frameBevel: 0.3, label: "~100k" },
 };
 
 const I18N = {
@@ -223,10 +223,10 @@ function writeGlb(mesh, pngBytes) {
   }
   const vertCount = mesh.positions.length / 3;
   const json = {
-    asset: { version: "2.0", generator: "ELLOOL 3D" },
+    asset: { version: "2.0", generator: "Lite3D Pro" },
     scene: 0,
     scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, name: "ELLOOL3D" }],
+    nodes: [{ mesh: 0, name: "Lite3D" }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
     materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0.0, roughnessFactor: 0.85 }, doubleSided: true }],
     textures: [{ sampler: 0, source: 0 }],
@@ -309,9 +309,20 @@ async function run(file) {
     setStage(1, "done"); progress(55);
 
     setStage(2, "run");
-    const mask = depthMask(data, d.width, d.height, cfg.pct);
+    let mask;
+    let shape = data;
+    try {
+      mask = await cutMask(img.canvas, d.width, d.height);
+      shape = reliefField(data, mask, d.width, d.height, 0.16);
+      let on = 0;
+      for (let i = 0; i < mask.length; i += 1) if (mask[i]) on += 1;
+      window.__cutDbg = "cut cov=" + (on / mask.length * 100).toFixed(1) + "% relief=on";
+    } catch (err) {
+      window.__cutDbg = "fallback " + (err && err.message);
+      mask = depthMask(data, d.width, d.height, cfg.pct);
+    }
     const mesh = await buildInWorker({
-      depth: data, dw: d.width, dh: d.height, mask,
+      depth: shape, dw: d.width, dh: d.height, mask,
       strength: cfg.strength, smooth: cfg.smooth, segments: cfg.segments,
       bevel: cfg.bevel, frameBevel: cfg.frameBevel,
     });
@@ -522,7 +533,7 @@ async function showModel(url, blob, stats) {
   current = { url, blob, stats };
   $("empty").hidden = true;
   $("dl").href = url;
-  $("dl").setAttribute("download", "ellool3d-" + Date.now() + ".glb");
+  $("dl").setAttribute("download", "lite3d-" + Date.now() + ".glb");
   $("dl").removeAttribute("aria-disabled");
   const t = I18N[lang];
   const mb = (stats.bytes / 1048576).toFixed(2);
@@ -536,7 +547,7 @@ async function showModel(url, blob, stats) {
 /* ---------- history (IndexedDB) ---------- */
 function openDb() {
   return new Promise((res, rej) => {
-    const req = indexedDB.open("ellool3d", 1);
+    const req = indexedDB.open("lite3d", 1);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains("items")) db.createObjectStore("items", { keyPath: "id", autoIncrement: true });
@@ -732,6 +743,166 @@ async function startAr() {
   }
 }
 
+/* ---------- object cut: u2netp, Apache-2.0, on-device ---------- */
+let cutSession = null;
+function loadOrt() {
+  if (window.ort) return Promise.resolve(window.ort);
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js";
+    s.onload = () => res(window.ort);
+    s.onerror = () => rej(new Error("ort"));
+    document.head.appendChild(s);
+  });
+}
+function largestBlob(mask, w, h) {
+  const label = new Int32Array(w * h).fill(-1);
+  const stack = [];
+  let best = -1;
+  let bestSize = 0;
+  let current = 0;
+  for (let start = 0; start < mask.length; start += 1) {
+    if (!mask[start] || label[start] !== -1) continue;
+    let size = 0;
+    label[start] = current;
+    stack.push(start);
+    while (stack.length) {
+      const index = stack.pop();
+      size += 1;
+      const x = index % w;
+      const y = (index - x) / w;
+      const neighbours = [
+        x > 0 ? index - 1 : -1,
+        x < w - 1 ? index + 1 : -1,
+        y > 0 ? index - w : -1,
+        y < h - 1 ? index + w : -1,
+      ];
+      for (const next of neighbours) {
+        if (next < 0 || !mask[next] || label[next] !== -1) continue;
+        label[next] = current;
+        stack.push(next);
+      }
+    }
+    if (size > bestSize) {
+      bestSize = size;
+      best = current;
+    }
+    current += 1;
+  }
+  if (best < 0) return mask;
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < mask.length; i += 1) out[i] = label[i] === best ? 255 : 0;
+  return out;
+}
+async function cutMask(canvas, W, H) {
+  const ort = await loadOrt();
+  if (!cutSession) {
+    cutSession = await ort.InferenceSession.create("./models/u2netp.onnx", { executionProviders: ["wasm"] });
+  }
+  const S = 320;
+  const small = document.createElement("canvas");
+  small.width = S;
+  small.height = S;
+  const g = small.getContext("2d");
+  g.drawImage(canvas, 0, 0, S, S);
+  const px = g.getImageData(0, 0, S, S).data;
+  const mean = [0.485, 0.456, 0.406];
+  const std = [0.229, 0.224, 0.225];
+  const input = new Float32Array(3 * S * S);
+  for (let i = 0; i < S * S; i += 1) {
+    for (let c = 0; c < 3; c += 1) {
+      input[c * S * S + i] = (px[i * 4 + c] / 255 - mean[c]) / std[c];
+    }
+  }
+  const feeds = {};
+  feeds[cutSession.inputNames[0]] = new ort.Tensor("float32", input, [1, 3, S, S]);
+  const out = await cutSession.run(feeds);
+  const data = out[cutSession.outputNames[0]].data;
+  let mn = Infinity;
+  let mx = -Infinity;
+  for (let i = 0; i < data.length; i += 1) {
+    if (data[i] < mn) mn = data[i];
+    if (data[i] > mx) mx = data[i];
+  }
+  const span = Math.max(1e-6, mx - mn);
+  const big = document.createElement("canvas");
+  big.width = S;
+  big.height = S;
+  const bg = big.getContext("2d");
+  const img = bg.createImageData(S, S);
+  for (let i = 0; i < S * S; i += 1) {
+    const v = ((data[i] - mn) / span) * 255;
+    img.data[i * 4] = v;
+    img.data[i * 4 + 1] = v;
+    img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  bg.putImageData(img, 0, 0);
+  const full = document.createElement("canvas");
+  full.width = W;
+  full.height = H;
+  const fg = full.getContext("2d");
+  fg.drawImage(big, 0, 0, W, H);
+  const fullData = fg.getImageData(0, 0, W, H).data;
+  const mask = new Uint8Array(W * H);
+  for (let i = 0; i < mask.length; i += 1) mask[i] = fullData[i * 4] > 127 ? 255 : 0;
+  return largestBlob(mask, W, H);
+}
+
+
+/* ---------- relief field: depth inside the cut, falling to zero at the cut edge ---------- */
+function reliefField(depth, mask, W, H, rim = 0.14) {
+  const INF = 1e9;
+  const dist = new Float32Array(W * H);
+  for (let i = 0; i < dist.length; i += 1) dist[i] = mask[i] ? INF : 0;
+  const w1 = 1;
+  const w2 = Math.SQRT2;
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const i = y * W + x;
+      if (!dist[i]) continue;
+      let v = dist[i];
+      if (x > 0) v = Math.min(v, dist[i - 1] + w1);
+      if (y > 0) v = Math.min(v, dist[i - W] + w1);
+      if (x > 0 && y > 0) v = Math.min(v, dist[i - W - 1] + w2);
+      if (x < W - 1 && y > 0) v = Math.min(v, dist[i - W + 1] + w2);
+      dist[i] = v;
+    }
+  }
+  for (let y = H - 1; y >= 0; y -= 1) {
+    for (let x = W - 1; x >= 0; x -= 1) {
+      const i = y * W + x;
+      if (!dist[i]) continue;
+      let v = dist[i];
+      if (x < W - 1) v = Math.min(v, dist[i + 1] + w1);
+      if (y < H - 1) v = Math.min(v, dist[i + W] + w1);
+      if (x < W - 1 && y < H - 1) v = Math.min(v, dist[i + W + 1] + w2);
+      if (x > 0 && y < H - 1) v = Math.min(v, dist[i + W - 1] + w2);
+      dist[i] = v;
+    }
+  }
+  let maxD = 0;
+  let lo = 255;
+  let hi = 0;
+  for (let i = 0; i < dist.length; i += 1) {
+    if (!mask[i]) continue;
+    if (dist[i] > maxD) maxD = dist[i];
+    if (depth[i] < lo) lo = depth[i];
+    if (depth[i] > hi) hi = depth[i];
+  }
+  const span = Math.max(1, hi - lo);
+  const edge = Math.max(1, maxD * rim);
+  const field = new Uint8Array(W * H);
+  for (let i = 0; i < field.length; i += 1) {
+    if (!mask[i]) { field[i] = 0; continue; }
+    const t = Math.min(1, dist[i] / edge);
+    const fall = Math.sin(t * Math.PI / 2);
+    const dn = (depth[i] - lo) / span;
+    field[i] = Math.round(Math.max(0, Math.min(1, dn)) * fall * 255);
+  }
+  return field;
+}
+
 /* ---------- wire up ---------- */
 applyLang();
 applyTheme();
@@ -767,9 +938,9 @@ drop.addEventListener("drop", (e) => {
 });
 $("shareBtn").onclick = async () => {
   if (!current) return;
-  const file = new File([current.blob], "ellool3d.glb", { type: "model/gltf-binary" });
+  const file = new File([current.blob], "lite3d.glb", { type: "model/gltf-binary" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: "ELLOOL 3D" }); } catch { /* cancelled */ }
+    try { await navigator.share({ files: [file], title: "Lite3D Pro" }); } catch { /* cancelled */ }
   } else {
     try { await navigator.clipboard.writeText(location.href); $("shareBtn").textContent = "✓"; setTimeout(() => applyLang(), 1200); } catch { /* ignore */ }
   }
