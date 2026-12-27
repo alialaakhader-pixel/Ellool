@@ -36,6 +36,7 @@ const I18N = {
     optOk: "جهازك كويس — اخترت «متوازن» أحسن شكل وأداء.",
     optHigh: "جهازك قوي — اخترت «واقعي».",
     arNo: "الواقع المعزز محتاج كروم على أندرويد.",
+    arWait: "ارفع صورة الأول — بعدها زرار AR يشتغل.",
     arStart: "شغّل AR",
   },
   en: {
@@ -62,6 +63,7 @@ const I18N = {
     optOk: "Good device — picked Balanced for the best shape and speed.",
     optHigh: "Strong device — picked Ultra.",
     arNo: "AR needs Chrome on Android.",
+    arWait: "Upload a photo first, then AR works.",
     arStart: "Start AR",
   },
 };
@@ -720,7 +722,7 @@ function recommended() {
 async function startAr() {
   const v = viewer;
   const t = I18N[lang];
-  if (!v) return;
+  if (!v) { toast(t.arWait); return; }
   try {
     if (!navigator.xr || !(await navigator.xr.isSessionSupported("immersive-ar"))) {
       toast(t.arNo);
