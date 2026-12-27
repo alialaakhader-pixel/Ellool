@@ -2,7 +2,7 @@
 // Rule: while the network is up, the network always wins. The cache is only an
 // offline fallback, so a published update can never be beaten by a stored copy.
 // Bump VERSION on every publish; activate deletes every other cache.
-const VERSION = "ellool3d-v2";
+const VERSION = "ellool3d-v3";
 const SHELL = `l3d-shell-${VERSION}`;
 const SHELL_FILES = ["./", "./index.html", "./app.js", "./mesh-core.js"];
 

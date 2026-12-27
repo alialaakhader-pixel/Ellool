@@ -645,8 +645,14 @@ async function maybeConvertHeic(file) {
   if (sniffKind(head) !== "heic") return file;
   // Safari opens HEIC itself; everything else needs a decoder, loaded only when asked for
   try {
-    const mod = await import("https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js");
-    const convert = mod.default || mod;
+    const convert = await new Promise((res, rej) => {
+      if (window.heic2any) { res(window.heic2any); return; }
+      const tag = document.createElement("script");
+      tag.src = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
+      tag.onload = () => (window.heic2any ? res(window.heic2any) : rej(new Error("heic-lib")));
+      tag.onerror = () => rej(new Error("heic-lib"));
+      document.head.append(tag);
+    });
     const out = await convert({ blob: file, toType: "image/jpeg", quality: 0.92 });
     const blob = Array.isArray(out) ? out[0] : out;
     return new File([blob], (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
