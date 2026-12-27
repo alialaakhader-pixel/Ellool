@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>ELLOOL 3D — من صورة إلى مجسم ثلاثي الأبعاد</title>
+<meta name="description" content="حوّل أي صورة إلى مجسم 3D حقيقي داخل متصفحك، مجانًا وبدون رفع صورك لأي سيرفر." />
+<meta name="theme-color" content="#020617" />
+<meta property="og:title" content="ELLOOL 3D — Image to 3D" />
+<meta property="og:description" content="صورة واحدة إلى مجسم GLB. كله على جهازك." />
+<meta property="og:type" content="website" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
+<style>
+:root{--bg:#020617;--card:rgba(15,23,42,.78);--line:rgba(245,158,11,.18);--txt:#E2E8F0;--mut:#94A3B8;--blue:#F59E0B;--blue2:#F59E0B;--purple:#F97316;--ok:#34D399;--err:#F87171;--radius:18px}
+html[data-theme="light"]{--bg:#F8FAFC;--card:rgba(255,255,255,.88);--line:rgba(180,83,9,.16);--txt:#0F172A;--mut:#475569}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;padding:0}
+body{background:radial-gradient(900px 520px at 85% -10%,rgba(249,115,22,.16),transparent 60%),radial-gradient(760px 460px at 5% 0%,rgba(245,158,11,.14),transparent 62%),var(--bg);color:var(--txt);font-family:Cairo,"Segoe UI",system-ui,-apple-system,"Noto Sans Arabic",Tahoma,sans-serif;min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+.wrap{max-width:1080px;margin:0 auto;padding:14px 14px 40px}
+header.top{display:flex;align-items:center;gap:10px;padding:8px 2px 18px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:800;letter-spacing:.2px}
+.logo{width:34px;height:34px;border-radius:11px;background:linear-gradient(140deg,var(--blue2),var(--purple));display:grid;place-items:center;box-shadow:0 6px 22px rgba(245,158,11,.35)}
+.logo svg{width:18px;height:18px}
+.brand small{display:block;font-size:10px;font-weight:600;color:var(--mut);letter-spacing:2px}
+.spacer{flex:1}
+.iconbtn{min-width:44px;height:44px;padding:0 12px;border-radius:13px;border:1px solid var(--line);background:var(--card);color:var(--txt);font:inherit;font-size:13px;font-weight:700;cursor:pointer;backdrop-filter:blur(12px);transition:transform .18s ease,border-color .18s}
+.iconbtn:active{transform:scale(.96)}
+h1{font-size:clamp(24px,5.2vw,40px);line-height:1.15;margin:6px 0 8px;font-weight:800}
+h1 span{background:linear-gradient(100deg,var(--blue),var(--purple));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);font-size:14px;line-height:1.7;margin:0 0 16px;max-width:62ch}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:900px){.grid{grid-template-columns:1.05fr 1fr;align-items:start}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(14px);box-shadow:0 18px 50px rgba(0,0,0,.28)}
+.drop{position:relative;display:grid;place-items:center;gap:10px;text-align:center;padding:26px 18px;min-height:230px;cursor:pointer;transition:border-color .2s,background .2s;border-radius:var(--radius)}
+.drop.hot{border-color:var(--blue);background:rgba(59,130,246,.10)}
+.drop h3{margin:0;font-size:16px}.drop p{margin:0;color:var(--mut);font-size:12.5px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:4px 10px}
+.btn{appearance:none;border:0;border-radius:14px;padding:13px 18px;min-height:48px;font:inherit;font-weight:800;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .16s,filter .16s;text-decoration:none}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:linear-gradient(120deg,var(--blue2),var(--purple));color:#fff;box-shadow:0 10px 26px rgba(46,107,255,.35)}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--txt)}
+.btn[aria-disabled="true"]{opacity:.45;pointer-events:none}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0 0}
+.mode{border:1px solid var(--line);background:transparent;color:var(--txt);border-radius:13px;padding:10px 6px;cursor:pointer;font:inherit;font-size:12px;font-weight:700;line-height:1.35;min-height:48px}
+.mode b{display:block;font-size:12.5px;margin-bottom:2px}.mode small{color:var(--mut);font-weight:600;font-size:10.5px}
+.mode[aria-pressed="true"]{border-color:var(--blue);background:rgba(59,130,246,.12);box-shadow:0 0 0 1px rgba(59,130,246,.35) inset}
+.stages{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:7px}
+.stage{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--mut)}
+.stage .dot{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--line);flex:0 0 auto}
+.stage[data-s="run"]{color:var(--txt)}.stage[data-s="run"] .dot{border-color:var(--blue);background:var(--blue);box-shadow:0 0 0 4px rgba(59,130,246,.18);animation:pulse 1.1s infinite}
+.stage[data-s="done"]{color:var(--ok)}.stage[data-s="done"] .dot{border-color:var(--ok);background:var(--ok)}
+@keyframes pulse{50%{box-shadow:0 0 0 7px rgba(59,130,246,.06)}}
+.bar{height:6px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--blue),var(--purple));transition:width .35s ease}
+.viewer{position:relative;aspect-ratio:1/1;border-radius:var(--radius);overflow:hidden;background:linear-gradient(160deg,#0C1020,#0A0C14)}
+
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--mut);font-size:13px}
+.skel{position:absolute;inset:0;background:linear-gradient(100deg,#0C1020 20%,#141a2e 40%,#0C1020 60%);background-size:200% 100%;animation:sh 1.3s infinite linear}
+@keyframes sh{to{background-position:-200% 0}}
+.actions{display:flex;flex-wrap:wrap;gap:8px;padding:12px}
+.matbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:0 12px 12px}
+.matbar .modes{margin:0;flex:1 1 240px;grid-template-columns:repeat(3,1fr)}
+.swatches{display:flex;gap:6px}
+.swatches button{width:28px;height:28px;border-radius:9px;border:1px solid var(--line);background:var(--c);cursor:pointer;padding:0}
+.swatches button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--blue)}
+.viewer.fs{position:fixed;inset:0;z-index:40;aspect-ratio:auto;border-radius:0}
+.toast{position:fixed;inset-inline:0;bottom:18px;margin:auto;width:max-content;max-width:90vw;padding:11px 16px;border-radius:12px;background:rgba(20,24,38,.94);border:1px solid var(--line);color:var(--txt);font-size:12.5px;line-height:1.6;z-index:60;box-shadow:0 12px 30px rgba(0,0,0,.4)}
+.meta{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 12px;font-size:11.5px;color:var(--mut)}
+.meta b{color:var(--txt);font-weight:700}
+.hist{padding:14px}.hist h3{margin:0 0 10px;font-size:14px}
+.hgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.hitem{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#0A0C14;cursor:pointer;aspect-ratio:1/1}
+.hitem img{width:100%;height:100%;object-fit:cover;display:block}
+.hitem button{position:absolute;inset-inline-end:4px;inset-block-start:4px;width:24px;height:24px;border-radius:8px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:13px;line-height:1;cursor:pointer}
+.err{color:var(--err);font-size:12.5px;padding:0 14px 14px;margin:0}
+footer{margin-top:22px;color:var(--mut);font-size:11.5px;text-align:center;line-height:1.8}
+footer a{color:var(--blue)}
+.tips{font-size:11.5px;color:var(--mut);line-height:1.8;padding:0 14px 14px;margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 2.6 21 7.4v9.2L12 21.4 3 16.6V7.4z"/><path d="M3 7.4 12 12l9-4.6M12 12v9.4"/></svg></span>
+      <span>ELLOOL 3D<small>اللول · IMAGE → 3D</small></span>
+    </div>
+    <span class="spacer"></span>
+    <button class="iconbtn" id="langBtn" type="button" aria-label="Language">EN</button>
+    <button class="iconbtn" id="themeBtn" type="button" aria-label="Theme">◐</button>
+  </header>
+
+  <h1 id="tTitle">من صورة واحدة… إلى <span>مجسم 3D</span> تشيله معاك</h1>
+  <p class="sub" id="tSub">ارفع صورة، والموقع يبني مجسم GLB حقيقي — كله على جهازك، بدون رفع صورك لأي سيرفر، ومجاني للأبد.</p>
+
+  <div class="grid">
+    <section class="card">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="upload">
+        <span class="pill" id="tBadge">مجاني · بدون حساب · بدون سيرفر</span>
+        <h3 id="tDrop">اسحب صورة هنا أو اضغط للاختيار</h3>
+        <p id="tDropSub">JPG · PNG · WebP · HEIC — بنصغّرها لوحدنا</p>
+        <button class="btn primary" id="pickBtn" type="button">اختار صورة</button>
+        <input id="file" type="file" accept="image/*" hidden />
+      </div>
+      <div style="padding:0 14px 14px">
+        <div class="modes" role="group" aria-label="quality">
+          <button class="mode" data-q="fast" type="button" aria-pressed="false"><b id="q1">سريع</b><small>~25k مثلث</small></button>
+          <button class="mode" data-q="balanced" type="button" aria-pressed="true"><b id="q2">متوازن</b><small>~70k مثلث</small></button>
+          <button class="mode" data-q="ultra" type="button" aria-pressed="false"><b id="q3">واقعي</b><small>~110k مثلث</small></button>
+        </div>
+        <ul class="stages" id="stages"></ul>
+        <div class="bar"><i id="bar"></i></div>
+        <p class="err" id="err" hidden></p>
+      </div>
+    </section>
+
+    <section>
+      <div class="card viewer" id="viewerBox">
+        <div class="empty" id="empty">المجسم يظهر هنا بعد المعالجة</div>
+        <div class="skel" id="skel" hidden></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <div class="actions">
+          <a class="btn primary" id="dl" href="#" download="ellool3d.glb" aria-disabled="true">تحميل GLB</a>
+          <button class="btn ghost" id="shareBtn" type="button">مشاركة</button>
+          <button class="btn ghost" id="arBtn" type="button" hidden>AR</button>
+          <button class="btn ghost" id="fsBtn" type="button">شاشة كاملة</button>
+          <button class="btn ghost" id="optBtn" type="button">ظبّط جهازي</button>
+          <button class="btn ghost" id="rotBtn" type="button" aria-pressed="true">دوران تلقائي</button>
+          <button class="btn ghost" id="resetBtn" type="button">إعادة الزاوية</button>
+        </div>
+        <div class="matbar">
+          <div class="modes" id="matModes" role="group" aria-label="material">
+            <button class="mode" data-m="tex" type="button" aria-pressed="true"><b>ملوّن</b></button>
+            <button class="mode" data-m="solid" type="button" aria-pressed="false"><b>مصمت</b></button>
+            <button class="mode" data-m="wire" type="button" aria-pressed="false"><b>شبكي</b></button>
+          </div>
+          <div class="swatches" id="swatches" role="group" aria-label="background"></div>
+        </div>
+        <div class="meta" id="meta"></div>
+        <p class="tips" id="tips">على موبايل ضعيف: اختار «سريع» واقفل باقي التطبيقات — المعالجة كلها على المعالج بتاعك.</p>
+      </div>
+      <div class="card hist" style="margin-top:12px">
+        <h3 id="tHist">آخر اللي عملته</h3>
+        <div class="hgrid" id="hist"></div>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <span id="tFoot">مجاني للأبد · الصور مش بتطلع من جهازك · Depth Anything + WebGL</span><br />
+    <a href="/mujassam/">مجسم — المكتبة</a>
+  </footer>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
