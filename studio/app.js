@@ -434,10 +434,13 @@ async function run360(files) {
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
   };
   const R = quality === "realistic" ? 128 : quality === "fast" ? 64 : 80;
-  let solid = m360.carveMug(views, R, 1, top, { votes: 99, reach: 0 });
+  // the top-down plan is only a guess about which photo was taken from above;
+  // used as a hard constraint a wrong guess shelves the body, so the carve runs on
+  // the side silhouettes alone and the plan only shapes the handle
+  let solid = m360.carveMug(views, R, 1, null, { votes: 99, reach: 0 });
   solid = m360.largestComponent(solid, R);
   let bodyMesh = fc.fuseViews(views, { resolution: R, extent: 1, tolerance: 5, solid });
-  bodyMesh = m360.smoothMesh(bodyMesh, { rounds: 8, lambda: 0.5, mu: -0.53 });
+  bodyMesh = m360.smoothMesh(bodyMesh, { rounds: 12, lambda: 0.55, mu: -0.58 });
   bodyMesh = m360.despike(bodyMesh, { rounds: 3 });
   const hp = m360.handleParamsFromTop(top, 1);
   let bodyR = 0;

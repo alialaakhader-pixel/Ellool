@@ -459,8 +459,9 @@ export function smoothMesh(mesh, opts = {}) {
       neighbours[v].push(u);
     }
   }
+  // Taubin is volume preserving, so the whole surface can move: pinning every
+  // open-boundary vertex leaves most of the carved shell rigid and the bands stay
   const fixed = new Uint8Array(n);
-  for (let i = 0; i < n; i += 1) if (edgeCount[i] === 1) fixed[i] = 1;
   const pass = (factor) => {
     const next = Float32Array.from(pos);
     for (let i = 0; i < n; i += 1) {
