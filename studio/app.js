@@ -434,15 +434,36 @@ async function run360(files) {
     topArea: top ? areaOf(top) : 0,
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
     method: "lathe",
+    profileSpread: +profSpread.toFixed(3),
+    profileIdx: profIdx,
   };
   // The body is a solid of revolution: take the widest side silhouette, revolve
   // its profile, and attach the handle as its own piece. Intersecting every photo
   // on a voxel grid kept every jagged edge of every photo in the surface.
-  let profIdx = 0, profArea = -1;
+  // The profile source is the cleanest silhouette, not the biggest: a view the
+  // handle was cut out of has a waist where the handle used to be, and revolving
+  // that waist turns a mug into a thermos. Lowest row-radius spread wins.
+  const rowSpread = (mask) => {
+    const radii = [];
+    for (let y = 0; y < S; y += 1) {
+      let lo = S, hi = -1;
+      for (let x = 0; x < S; x += 1) {
+        if (!mask[y * S + x]) continue;
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+      }
+      if (hi >= lo) radii.push((hi - lo + 1) / 2);
+    }
+    if (radii.length < 8) return 9;
+    const mid = radii.slice(Math.floor(radii.length * 0.2), Math.ceil(radii.length * 0.8));
+    const mx = Math.max(...mid);
+    return mx > 0 ? (mx - Math.min(...mid)) / mx : 9;
+  };
+  let profIdx = 0, profSpread = 9;
   norm.forEach((mm, i) => {
-    let c = 0;
-    for (let k = 0; k < mm.m.length; k += 1) c += mm.m[k] ? 1 : 0;
-    if (c > profArea) { profArea = c; profIdx = i; }
+    const split = m360.splitHandle({ m: mm.m, w: S, h: S }) || {};
+    const sp = rowSpread(split.body || mm.m);
+    if (sp < profSpread) { profSpread = sp; profIdx = i; }
   });
   const profSplit = m360.splitHandle({ m: norm[profIdx].m, w: S, h: S }) || {};
   const profMask = profSplit.body || norm[profIdx].m;

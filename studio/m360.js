@@ -673,19 +673,25 @@ export function latheBody(mask, opts = {}) {
   }
   // a mug body is close to a straight cylinder: the photo's rim lip and foot would
   // otherwise revolve into a collar and a base ring, which reads as a thermos
+  // A low-pass over the radius curve removes the photo's rim lip and foot ring
+  // (sharp steps) while a gentle bulge survives, so a mug comes out as a clean
+  // cylinder and a vase keeps its belly - no per-object tuning needed.
+  const lowPass = opts.profileLowPass === undefined ? 26 : opts.profileLowPass;
+  for (let pass = 0; pass < lowPass; pass += 1) {
+    const next = rows.map((r) => r.r);
+    for (let i = 1; i < rows.length - 1; i += 1) next[i] = (rows[i - 1].r + rows[i].r * 2 + rows[i + 1].r) / 4;
+    rows.forEach((r, i) => { r.r = next[i]; });
+  }
   if (opts.straighten !== false) {
-    // only the ends are pulled in: the photo's lip and foot would revolve into a
-    // collar and a base ring, but flattening the whole profile would also erase a
-    // real bulge (a vase) and turn every object into the same cylinder
     const n = rows.length;
-    const edge = Math.max(1, Math.round(n * 0.08));
+    const edge = Math.max(1, Math.round(n * 0.06));
     const topRef = rows[Math.min(n - 1, edge)].r;
     const botRef = rows[Math.max(0, n - 1 - edge)].r;
     for (let i = 0; i < edge; i += 1) {
       const k = 1 - i / edge;
-      rows[i].r = rows[i].r * (1 - k * 0.75) + topRef * (k * 0.75);
+      rows[i].r = rows[i].r * (1 - k * 0.8) + topRef * (k * 0.8);
       const j = n - 1 - i;
-      rows[j].r = rows[j].r * (1 - k * 0.75) + botRef * (k * 0.75);
+      rows[j].r = rows[j].r * (1 - k * 0.8) + botRef * (k * 0.8);
     }
   }
   const yOf = (row) => extent * 0.5 - ((row.y + 0.5 - top) / (bot - top + 1)) * extent;
