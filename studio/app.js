@@ -1198,8 +1198,9 @@ async function run360(files) {
     // keeps the lid and base looking like a surface without inventing a photo
     const gr = ag.createLinearGradient(c2 * cell, r2 * cell, c2 * cell, (r2 + 1) * cell);
     const up = (v) => Math.max(0, Math.min(255, Math.round(v)));
-    gr.addColorStop(0, "rgb(" + up(col3[0] * 1.07) + "," + up(col3[1] * 1.07) + "," + up(col3[2] * 1.07) + ")");
-    gr.addColorStop(1, "rgb(" + up(col3[0] * 0.86) + "," + up(col3[1] * 0.86) + "," + up(col3[2] * 0.86) + ")");
+    gr.addColorStop(0, "rgb(" + up(col3[0] * 1.0) + "," + up(col3[1] * 1.0) + "," + up(col3[2] * 1.0) + ")");
+    gr.addColorStop(1, "rgb(" + up(col3[0] * 0.74) + "," + up(col3[1] * 0.74) + "," + up(col3[2] * 0.74) + ")");
+    window.__m360.lidColour = col3;
     ag.fillStyle = gr;
     ag.fillRect(c2 * cell, r2 * cell, cell, cell);
     textured += 1;
