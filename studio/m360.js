@@ -845,3 +845,46 @@ export function mugHandle(bodyRadius, opts = {}) {
   }
   return { positions: new Float32Array(positions), normals, uvs: new Float32Array(uvs), indices: new Uint32Array(indices) };
 }
+
+// Map a depth map into the same normalised frame a mask was mapped into, using the
+// identical row statistics, so depth and silhouette line up pixel for pixel.
+export function normalizeDepthShared(masks, depths, S, opts = {}) {
+  const targetW = opts.targetW || Math.round(S * 0.72);
+  const stats = masks.map((src) => {
+    let maxy = -1; let maxW = 0;
+    const rows = [];
+    for (let y = 0; y < src.h; y += 1) {
+      let lo = 1e9; let hi = -1e9;
+      for (let x = 0; x < src.w; x += 1) {
+        if (!src.m[y * src.w + x]) continue;
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+      }
+      const w = hi >= lo ? hi - lo + 1 : 0;
+      rows.push(w ? [lo, hi, (lo + hi) / 2, w] : null);
+      if (w) { if (y > maxy) maxy = y; if (w > maxW) maxW = w; }
+    }
+    const mid = rows.slice(Math.floor(rows.length * 0.35), Math.floor(rows.length * 0.7)).filter(Boolean);
+    const cx = mid.length ? mid.reduce((a, r) => a + r[2], 0) / mid.length : src.w / 2;
+    return { maxy, maxW: Math.max(1, maxW), cx };
+  });
+  const scale = targetW / (stats.reduce((a, s) => a + s.maxW, 0) / stats.length);
+  return masks.map((src, i) => {
+    const st = stats[i];
+    const d = depths[i];
+    const out = new Uint8Array(S * S).fill(128);
+    if (!d || !d.data) return out;
+    for (let y = 0; y < S; y += 1) {
+      const sy = Math.round(st.maxy - (S - 1 - y) / scale);
+      if (sy < 0 || sy >= d.h) continue;
+      for (let x = 0; x < S; x += 1) {
+        const sx = Math.round(st.cx + (x - S / 2) / scale);
+        if (sx < 0 || sx >= d.w) continue;
+        const px = Math.min(d.w - 1, Math.max(0, Math.round(sx * d.w / src.w)));
+        const py = Math.min(d.h - 1, Math.max(0, Math.round(sy * d.h / src.h)));
+        out[y * S + x] = d.data[py * d.w + px];
+      }
+    }
+    return out;
+  });
+}

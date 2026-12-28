@@ -86,6 +86,20 @@ const I18N = {
   },
 };
 
+// prototype switch: ?depth=1 fuses real depth maps instead of silhouettes alone
+const USE_DEPTH = new URLSearchParams(location.search).has("depth");
+let depthPipe = null;
+async function depthOf(dataUrl) {
+  const mod = await import(CDN);
+  if (!depthPipe) {
+    mod.env.allowLocalModels = false;
+    depthPipe = await mod.pipeline("depth-estimation", MODEL, { quantized: true });
+  }
+  const raw = await mod.RawImage.fromURL(dataUrl);
+  const out = await depthPipe(raw);
+  const d = out.depth;
+  return { data: d.data instanceof Uint8Array ? d.data : new Uint8Array(d.data), w: d.width, h: d.height };
+}
 const $ = (id) => document.getElementById(id);
 let lang = localStorage.getItem("l3d:lang") || "ar";
 let quality = localStorage.getItem("l3d:q") || "balanced";
@@ -442,6 +456,15 @@ async function run360(files) {
     src.push({ m: b, w: p.w, h: p.h, canvas: p.canvas });
   }
   setStage(1, "done"); progress(45);
+  let depths = null;
+  if (USE_DEPTH) {
+    depths = [];
+    for (let i = 0; i < prepped.length; i += 1) {
+      depths.push(await depthOf(prepped[i].dataUrl));
+      progress(45 + ((i + 1) / prepped.length) * 18);
+    }
+    window.__m360.depthMaps = depths.length;
+  }
 
   setStage(2, "run");
   // the page is loaded as app.js?v=<build>; carry that build into the dynamic
@@ -499,7 +522,11 @@ async function run360(files) {
   if (window.__m360) window.__m360.planCv = +planCv.toFixed(3);
   const confident = best.score >= 0.7 && planCv <= 0.18;
   const flatDepth = new Uint8Array(S * S).fill(128);
-  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: flatDepth, angle: cal.angles[i] }));
+  const sideIdx = src.map((_, i) => i).filter((i) => i !== topIdx);
+  const sideDepth = depths
+    ? m360.normalizeDepthShared(sideIdx.map((i) => src[i]), sideIdx.map((i) => depths[i]), S)
+    : null;
+  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: sideDepth ? sideDepth[i] : flatDepth, angle: cal.angles[i] }));
   // visible proof of what actually went into the hull: one entry per photo
   const areaOf = (mm) => { let c = 0; for (let i = 0; i < mm.m.length; i += 1) c += mm.m[i] ? 1 : 0; return c; };
   window.__m360 = {
@@ -588,7 +615,7 @@ async function run360(files) {
   const sideDominance = hl && hr ? Math.max(hl, hr) / Math.min(hl, hr) : (hl || hr ? 99 : 0);
   const hasHandle0 = handleArea0 > bodyArea0 * 0.045 && sideDominance >= 3;
   let mesh;
-  if (!confident) {
+  if (!confident || USE_DEPTH) {
     // the silhouette does not agree across views, so this is not a simple solid of
     // revolution. Revolving it anyway is what turned a chair into a vase: carve the
     // hull instead, which keeps the asymmetry, and if even that is too thin to be a
@@ -596,7 +623,7 @@ async function run360(files) {
     const res = quality === "fast" ? 48 : quality === "ultra" ? 80 : 64;
     const fused = fc.fuseViews(views, { resolution: res, extent: 1, atlasCols: 2 });
     const tris = fused.indices.length / 3;
-    window.__m360.method = "hull";
+    window.__m360.method = USE_DEPTH ? "hull-depth" : "hull";
     window.__m360.hasHandle = false;
     window.__m360.hullTris = tris;
     // disagreeing silhouettes intersect into a thin sliver: that is a shape failure,
