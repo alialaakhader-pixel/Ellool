@@ -423,7 +423,8 @@ async function run360(files) {
   const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, angle: cal.angles[i] }));
   const R = 64;
   const solid = m360.carveMug(views, R, 1, top, { votes: 99, reach: 0 });
-  const bodyMesh = fc.fuseViews(views, { resolution: R, extent: 1, tolerance: 5, solid });
+  let bodyMesh = fc.fuseViews(views, { resolution: R, extent: 1, tolerance: 5, solid });
+  bodyMesh = m360.smoothMesh(bodyMesh, { iterations: 2, factor: 0.45 });
   const hp = m360.handleParamsFromTop(top, 1);
   let bodyR = 0;
   for (let z = 0; z < R; z += 1) {
@@ -440,7 +441,8 @@ async function run360(files) {
   hp.bodyRadius = bodyR;
   hp.reach = Math.max(hp.reach, 0.09);
   hp.spanY = 0.5;
-  const mesh = m360.appendGeometry(bodyMesh, m360.torusGeometry(hp));
+  let mesh = m360.appendGeometry(bodyMesh, m360.torusGeometry(hp));
+  mesh = m360.upright(mesh);
   setStage(2, "done"); progress(72);
 
   setStage(3, "run");
@@ -454,9 +456,8 @@ async function run360(files) {
   const ag = atlas.getContext("2d");
   ag.fillStyle = "#808080";
   ag.fillRect(0, 0, atlas.width, atlas.height);
-  prepped.forEach((p, i) => {
-    ag.drawImage(p.canvas, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch);
-  });
+  ag.fillStyle = "#c8cbd0";
+  ag.fillRect(0, 0, atlas.width, atlas.height);
   const tex = await textureBlob(atlas, cfg.tex || 1024);
   const texBytes = new Uint8Array(await tex.arrayBuffer());
   setStage(3, "done"); progress(84);

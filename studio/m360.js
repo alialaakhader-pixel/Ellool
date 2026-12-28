@@ -423,3 +423,87 @@ export function handleParamsFromTop(top, extent = 1) {
     centerY: 0,
   };
 }
+
+// Laplacian smoothing that leaves silhouette edges alone: vertices on an open
+// boundary (an edge used by only one triangle) stay put, interior vertices drift
+// toward their neighbours. This removes the staircase bands from the voxel carve
+// without rounding off the outline the photos agree on.
+export function smoothMesh(mesh, opts = {}) {
+  const iterations = opts.iterations === undefined ? 2 : opts.iterations;
+  const factor = opts.factor === undefined ? 0.45 : opts.factor;
+  const pos = Float32Array.from(mesh.positions);
+  const idx = mesh.indices;
+  const n = pos.length / 3;
+  const edgeCount = new Uint8Array(n);
+  const neighbours = Array.from({ length: n }, () => []);
+  const seen = new Set();
+  for (let i = 0; i < idx.length; i += 3) {
+    const tri = [idx[i], idx[i + 1], idx[i + 2]];
+    for (let e = 0; e < 3; e += 1) {
+      const a = tri[e];
+      const b = tri[(e + 1) % 3];
+      const key = a < b ? a * n + b : b * n + a;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edgeCount[a] += 1;
+      edgeCount[b] += 1;
+      neighbours[a].push(b);
+      neighbours[b].push(a);
+    }
+  }
+  const fixed = new Uint8Array(n);
+  for (let i = 0; i < n; i += 1) if (edgeCount[i] === 1) fixed[i] = 1;
+  for (let it = 0; it < iterations; it += 1) {
+    const next = Float32Array.from(pos);
+    for (let i = 0; i < n; i += 1) {
+      if (fixed[i] || !neighbours[i].length) continue;
+      let sx = 0, sy = 0, sz = 0;
+      for (const j of neighbours[i]) {
+        sx += pos[j * 3]; sy += pos[j * 3 + 1]; sz += pos[j * 3 + 2];
+      }
+      const k = neighbours[i].length;
+      const i3 = i * 3;
+      next[i3] = pos[i3] + ((sx / k) - pos[i3]) * factor;
+      next[i3 + 1] = pos[i3 + 1] + ((sy / k) - pos[i3 + 1]) * factor;
+      next[i3 + 2] = pos[i3 + 2] + ((sz / k) - pos[i3 + 2]) * factor;
+    }
+    pos.set(next);
+  }
+  return { positions: pos, normals: mesh.normals, uvs: mesh.uvs, indices: mesh.indices };
+}
+
+// The carve builds with Y as the vertical axis. If the finished mesh is clearly
+// wider than it is tall it came out on its side, so stand it up and re-centre.
+export function upright(mesh) {
+  const pos = mesh.positions;
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+  for (let i = 0; i < pos.length; i += 3) {
+    minX = Math.min(minX, pos[i]); maxX = Math.max(maxX, pos[i]);
+    minY = Math.min(minY, pos[i + 1]); maxY = Math.max(maxY, pos[i + 1]);
+    minZ = Math.min(minZ, pos[i + 2]); maxZ = Math.max(maxZ, pos[i + 2]);
+  }
+  const w = maxX - minX, h = maxY - minY, d = maxZ - minZ;
+  let out = pos;
+  if (h < 0.75 * Math.max(w, d)) {
+    // rotate -90 degrees about X: y -> -z, z -> y
+    out = new Float32Array(pos.length);
+    for (let i = 0; i < pos.length; i += 3) {
+      out[i] = pos[i];
+      out[i + 1] = pos[i + 2];
+      out[i + 2] = -pos[i + 1];
+    }
+  }
+  let cx = 0, cy = 0, cz = 0;
+  for (let i = 0; i < out.length; i += 3) { cx += out[i]; cy += out[i + 1]; cz += out[i + 2]; }
+  const k = out.length / 3;
+  cx /= k; cz /= k;
+  let lo = 1e9, hi = -1e9;
+  for (let i = 1; i < out.length; i += 3) { lo = Math.min(lo, out[i]); hi = Math.max(hi, out[i]); }
+  const shift = -(lo + hi) / 2;
+  for (let i = 0; i < out.length; i += 3) {
+    out[i] -= cx;
+    out[i + 1] += shift;
+    out[i + 2] -= cz;
+  }
+  return { positions: out, normals: mesh.normals, uvs: mesh.uvs, indices: mesh.indices };
+}
