@@ -707,11 +707,30 @@ async function run360(files) {
     return mx > 0 ? (mx - Math.min(...mid)) / mx : 9;
   };
   let profIdx = 0, profSpread = 9;
+  // the profile has to come from a side view. A shot from above is a disc, and
+  // revolving a disc is the short fat cylinder that came out of a mug.
+  const aspectOf = (mm) => {
+    let y0 = -1; let y1 = -1; let x0 = S; let x1 = -1;
+    for (let y = 0; y < S; y += 1) {
+      for (let x = 0; x < S; x += 1) {
+        if (!mm[y * S + x]) continue;
+        if (y0 < 0) y0 = y;
+        y1 = y;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+      }
+    }
+    if (y0 < 0 || x1 < x0) return 0;
+    return (y1 - y0 + 1) / (x1 - x0 + 1);
+  };
+  let sideFound = false;
   norm.forEach((mm, i) => {
+    if (aspectOf(mm.m) < 0.75) return;
     const split = m360.splitHandle({ m: mm.m, w: S, h: S }) || {};
     const sp = rowSpread(split.body || mm.m);
-    if (sp < profSpread) { profSpread = sp; profIdx = i; }
+    if (!sideFound || sp < profSpread) { profSpread = sp; profIdx = i; sideFound = true; }
   });
+  if (window.__m360) window.__m360.profAspect = +aspectOf(norm[profIdx].m).toFixed(2);
   const profSplit = m360.splitHandle({ m: norm[profIdx].m, w: S, h: S }) || {};
   if (window.__m360) { window.__m360.profileSpread = +profSpread.toFixed(3); window.__m360.profileIdx = profIdx; }
   const profMask = profSplit.body || norm[profIdx].m;
@@ -1010,6 +1029,7 @@ async function ensureViewer() {
     yaw: 0.4, pitch: 0.12, dist: 2.6, autoRotate: true, raf: 0,
   };
   viewer = state;
+  window.__viewer = state;
 
   const applyCam = () => {
     const cp = Math.cos(state.pitch);
