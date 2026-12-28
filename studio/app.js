@@ -861,13 +861,18 @@ async function run360(files) {
     };
     const topBb = top ? bboxOf(top) : null;
     const topRectFill = topBb ? topBb.n / (topBb.w * topBb.h) : 0;
-    const boxLike = !!topBb && topRectFill >= 0.85 && planCv >= 0.25;
-    if (window.__m360) { window.__m360.topRectFill = +topRectFill.toFixed(2); window.__m360.boxLike = boxLike; }
+    // the plan photo is often a perspective shot, not a true top view. A box also
+    // shows itself in a side silhouette: it nearly fills its own box, a mug does not.
+    const frPick = usedViews.map((v, i) => ({ i, a: areaOf(v.mask) })).sort((p2, q2) => q2.a - p2.a)[0].i;
+    const frBb0 = bboxOf({ m: usedViews[frPick].mask });
+    const frFill = frBb0 ? frBb0.n / (frBb0.w * frBb0.h) : 0;
+    const boxLike = planCv >= 0.25 && (topRectFill >= 0.85 || frFill >= 0.88);
+    if (window.__m360) { window.__m360.topRectFill = +topRectFill.toFixed(2); window.__m360.sideFill = +frFill.toFixed(2); window.__m360.boxLike = boxLike; }
     let fused = null;
     let boxUV = null;
     if (USE_PICK && boxLike) {
       // front = the widest side view; side = the one closest to a right angle from it
-      const fr = usedViews.map((v, i) => ({ i, a: areaOf(v.mask) })).sort((p2, q2) => q2.a - p2.a)[0].i;
+      const fr = frPick;
       let si = -1; let sBest = 1e9;
       for (let i = 0; i < usedViews.length; i += 1) {
         if (i === fr) continue;
