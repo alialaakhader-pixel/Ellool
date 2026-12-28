@@ -193,21 +193,40 @@ function fileToDataUrl(file) {
 async function prepare(file) {
   let src = null;
   let objUrl = null;
+  const why = [];
+  const note = (e) => why.push(String((e && e.name) || "") + ":" + String((e && e.message) || e || ""));
   if (typeof createImageBitmap === "function") {
-    try { src = await createImageBitmap(file); } catch (e) { src = null; }
+    try { src = await createImageBitmap(file); } catch (e) { note(e); src = null; }
   }
   if (!src) {
     try {
       objUrl = URL.createObjectURL(file);
-      src = await loadImage(objUrl);
+      const im = await loadImage(objUrl);
+      if (im.decode) { try { await im.decode(); } catch (e) { note(e); } }
+      src = im;
     } catch (e) {
+      note(e);
       if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
       src = null;
     }
   }
+  if (!src && typeof createImageBitmap === "function") {
+    // last decode route: pull the bytes ourselves and hand them over as a blob
+    try {
+      const buf = await file.arrayBuffer();
+      src = await createImageBitmap(new Blob([buf], { type: file.type || "image/jpeg" }));
+    } catch (e) { note(e); src = null; }
+  }
   if (!src) {
-    const dataUrl = await fileToDataUrl(file);
-    src = await loadImage(dataUrl);
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      src = await loadImage(dataUrl);
+    } catch (e) {
+      note(e);
+      window.__readErrs = window.__readErrs || [];
+      window.__readErrs.push({ name: file && file.name, type: file && file.type, size: file && file.size, why: why.join(" | ") });
+      throw new Error("read");
+    }
   }
   const sw = src.width || src.naturalWidth || 1;
   const sh = src.height || src.naturalHeight || 1;
@@ -632,6 +651,8 @@ async function run(file) {
     // never hide the real reason: the status and the host are what tells us whether
     // the depth model could not be fetched or the page itself failed
     let msg = /read/i.test(raw) ? t.errRead : (/heic/i.test(raw) ? t.errHeic : (/img|image/.test(raw) ? t.errImage : t.errGeneric));
+    const re0 = (window.__readErrs || [])[0];
+    if (re0) msg += "\n" + [re0.name || "?", re0.type || "?", (re0.size || 0) + "B", re0.why || ""].join(" · ");
     if (status || host) msg += " — " + [status ? ("HTTP " + status) : "", host].filter(Boolean).join(" · ");
     if (status || host || /fetch|network|model|onnx|depth|load/i.test(raw)) msg += "\n" + t.netHint;
     $("err").textContent = msg;
@@ -2259,12 +2280,32 @@ function cropFile(file, nx, ny, nw, nh, auto) {
   });
 }
 
-$("file").onchange = (e) => {
+// Android can hand back a photo whose handle dies the moment the picker closes
+// (Google Photos does this). Copy the bytes while the handle is still alive.
+async function freezeFiles(list) {
+  const out = [];
+  for (const f of list) {
+    try {
+      const buf = await f.arrayBuffer();
+      out.push(buf.byteLength ? new File([buf], f.name || "photo.jpg", { type: f.type || "image/jpeg" }) : f);
+    } catch (e) {
+      (window.__readErrs = window.__readErrs || []).push({ name: f.name, type: f.type, size: f.size, why: "freeze:" + String(e && e.name) });
+      out.push(f);
+    }
+  }
+  return out;
+}
+const takeFiles = async (e) => {
   const list = Array.from(e.target.files || []);
   if (!list.length) return;
   e.target.value = "";
-  openCrop(list, (picked) => startPipeline(picked));
+  window.__readErrs = [];
+  const frozen = await freezeFiles(list);
+  openCrop(frozen, (picked) => startPipeline(picked));
 };
+$("file").onchange = takeFiles;
+if ($("cam")) $("cam").onchange = takeFiles;
+if ($("camBtn")) $("camBtn").onclick = () => $("cam").click();
 function startPipeline(picked) {
   const list = picked;
   if (!list.length) return;
@@ -2275,7 +2316,9 @@ function startPipeline(picked) {
       // never swap the result silently: say what the 360 pass hit, then fall back
       const t = I18N[lang];
       const raw2 = String((e && e.message) || e || "");
-      const msg = /read/i.test(raw2) ? t.errRead : (t.errGeneric + " (" + raw2 + ")");
+      let msg = /read/i.test(raw2) ? t.errRead : (t.errGeneric + " (" + raw2 + ")");
+      const re = (window.__readErrs || [])[0];
+      if (re) msg += "\n" + [re.name || "?", re.type || "?", (re.size || 0) + "B", re.why || ""].join(" · ");
       window.__errStack = e && e.stack ? String(e.stack).slice(0, 400) : "";
       run(list[0]).finally(() => { $("err").hidden = false; $("err").textContent = msg; });
     });
