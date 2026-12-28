@@ -653,10 +653,24 @@ async function run360(files) {
         for (let k = start; k < pool.length; k += 1) { acc.push(pool[k]); rec(k + 1, acc); acc.pop(); }
       };
       rec(0, []);
-      let bestSet = null; let bestFill = -1;
+      // two photos taken from nearly the same spot intersect into a sheet. Score a
+      // set by how solid its hull is times how far apart its views are.
+      const spreadOf = (set) => {
+        let mn = Math.PI;
+        for (let i = 0; i < set.length; i += 1) {
+          for (let j = i + 1; j < set.length; j += 1) {
+            let d = Math.abs(views[set[i]].angle - views[set[j]].angle) % (Math.PI * 2);
+            if (d > Math.PI) d = Math.PI * 2 - d;
+            if (d < mn) mn = d;
+          }
+        }
+        return mn;
+      };
+      let bestSet = null; let bestFill = -1; let bestScore = -1;
       for (const cmb of combos) {
         const f = carveFill(cmb.map((k) => views[k]));
-        if (f > bestFill) { bestFill = f; bestSet = cmb; }
+        const sc = f * (0.35 + spreadOf(cmb) / Math.PI);
+        if (sc > bestScore) { bestScore = sc; bestFill = f; bestSet = cmb; }
       }
       pickInfo.bestFill = +bestFill.toFixed(3);
       if (bestSet && bestFill >= FILL_FLOOR) {
@@ -665,11 +679,12 @@ async function run360(files) {
       } else {
         // no three photos agree: the best pair is the least wrong shape there is,
         // and it is a prism, so it gets the stronger warning
-        let pair = null; let pf = -1;
+        let pair = null; let pf = -1; let ps = -1;
         for (let i = 0; i < pool.length; i += 1) {
           for (let j = i + 1; j < pool.length; j += 1) {
             const f = carveFill([views[pool[i]], views[pool[j]]]);
-            if (f > pf) { pf = f; pair = [pool[i], pool[j]]; }
+            const sc = f * (0.35 + spreadOf([pool[i], pool[j]]) / Math.PI);
+            if (sc > ps) { ps = sc; pf = f; pair = [pool[i], pool[j]]; }
           }
         }
         pickInfo.chosen = pair ? pair.sort((a, b) => a - b) : [0, 1];
@@ -928,8 +943,28 @@ async function run360(files) {
       break;
     }
   }
+  // a plate, a vase or a bag can carry a handle-shaped blob too. A ring belongs on
+  // a tall round body only, so both the detected and the estimated handle need it.
+  const bodyAspect = (() => {
+    let y0 = -1; let y1 = -1; let x0 = S; let x1 = -1;
+    for (let y = 0; y < S; y += 1) {
+      for (let x = 0; x < S; x += 1) {
+        if (!profMask[y * S + x]) continue;
+        if (y0 < 0) y0 = y;
+        y1 = y;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+      }
+    }
+    if (y0 < 0 || x1 < x0) return 0;
+    return (y1 - y0 + 1) / (x1 - x0 + 1);
+  })();
+  const ringOk = bodyAspect >= 0.85 && planCv <= 0.18;
+  if (!ringOk) hEst = null;
+  window.__m360.bodyAspect = +bodyAspect.toFixed(2);
+  window.__m360.ringOk = ringOk;
   window.__m360.handleEstimated = !!hEst;
-  const handleMesh = (hasHandle || hEst) ? m360.mugHandle(bodyR, hEst || { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
+  const handleMesh = ((hasHandle && ringOk) || hEst) ? m360.mugHandle(bodyR, hEst || { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
   mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   }
   mesh = m360.upright(mesh);
