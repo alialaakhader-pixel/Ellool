@@ -1320,6 +1320,7 @@ function openCrop(files, done) {
     const skip = btn(t.cropSkip, false);
     const ok = btn(t.cropDone, true);
     row.append(auto, skip, ok);
+    auto.click(); // start tight on the object; the user can widen it
     wrap.append(title, hint, cv, row);
     document.body.appendChild(wrap);
 
