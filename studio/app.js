@@ -1248,11 +1248,13 @@ function openCrop(files, done) {
     paint();
 
     let mode = null; let sx = 0; let sy = 0; let start = null;
+    let autoMode = true;
     const pos = (ev) => {
       const b = cv.getBoundingClientRect();
       return { x: (ev.clientX - b.left) * (W / b.width), y: (ev.clientY - b.top) * (H / b.height) };
     };
     cv.addEventListener("pointerdown", (ev) => {
+      autoMode = false;
       cv.setPointerCapture(ev.pointerId);
       const p = pos(ev);
       const near = (px, py) => Math.abs(p.x - px) < 18 && Math.abs(p.y - py) < 18;
@@ -1328,19 +1330,49 @@ function openCrop(files, done) {
     ok.onclick = () => {
       const nx = rect.x / W; const ny = rect.y / H; const nw = rect.w / W; const nh = rect.h / H;
       ok.disabled = true;
-      Promise.all(files.map((f) => cropFile(f, nx, ny, nw, nh)))
+      Promise.all(files.map((f) => cropFile(f, nx, ny, nw, nh, autoMode)))
         .then((out) => { wrap.remove(); done(out.filter(Boolean)); })
         .catch(() => { wrap.remove(); done(files); });
     };
   }
 }
 
-function cropFile(file, nx, ny, nw, nh) {
+function autoBox(img) {
+  // per photo: each shot frames the object differently, so a shared box would
+  // cut a handle off on one of the angles
+  const sw = 160; const sh = Math.max(1, Math.round(sw * (img.height / img.width)));
+  const c = document.createElement("canvas");
+  c.width = sw; c.height = sh;
+  const g = c.getContext("2d");
+  g.drawImage(img, 0, 0, sw, sh);
+  const d = g.getImageData(0, 0, sw, sh).data;
+  const corner = [0, 1, 2].map((k) => d[k]);
+  let x0 = sw; let y0 = sh; let x1 = -1; let y1 = -1;
+  for (let y = 0; y < sh; y += 1) {
+    for (let x = 0; x < sw; x += 1) {
+      const i = (y * sw + x) * 4;
+      const dist = Math.abs(d[i] - corner[0]) + Math.abs(d[i + 1] - corner[1]) + Math.abs(d[i + 2] - corner[2]);
+      if (dist > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+  }
+  if (x1 <= x0 || y1 <= y0) return null;
+  const mx = (x1 - x0) * 0.08 + 2; const my = (y1 - y0) * 0.08 + 2;
+  return {
+    x: Math.max(0, (x0 - mx) / sw), y: Math.max(0, (y0 - my) / sh),
+    w: Math.min(1, (x1 - x0 + 2 * mx) / sw), h: Math.min(1, (y1 - y0 + 2 * my) / sh),
+  };
+}
+
+function cropFile(file, nx, ny, nw, nh, auto) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
+      if (auto) {
+        const b = autoBox(img);
+        if (b) { nx = b.x; ny = b.y; nw = b.w; nh = b.h; }
+      }
       const sx = Math.round(img.width * nx);
       const sy = Math.round(img.height * ny);
       const sw = Math.max(8, Math.round(img.width * nw));
