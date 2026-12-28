@@ -497,8 +497,21 @@ async function run360(files) {
     const mean = rs.reduce((s2, r) => s2 + r, 0) / rs.length;
     return mean > 0 ? (Math.max(...rs) - Math.min(...rs)) / mean : 1;
   })();
-  const CYL_MAX = 0.12;
-  const hasHandle0 = handleArea0 > bodyArea0 * 0.045 && midSpread <= CYL_MAX;
+  // a real mug handle sits on one side of the body. splitHandle also cuts the
+  // wings off a wide silhouette (a chair with arms), and those come out on both
+  // sides, so one-sidedness is what tells a handle from a pair of arms
+  let hl = 0; let hr = 0;
+  if (profSplit.handle) {
+    const cxh = profSplit.cx === undefined ? S / 2 : profSplit.cx;
+    for (let y = 0; y < S; y += 1) {
+      for (let x = 0; x < S; x += 1) {
+        if (!profSplit.handle[y * S + x]) continue;
+        if (x < cxh) hl += 1; else hr += 1;
+      }
+    }
+  }
+  const sideDominance = hl && hr ? Math.max(hl, hr) / Math.min(hl, hr) : (hl || hr ? 99 : 0);
+  const hasHandle0 = handleArea0 > bodyArea0 * 0.045 && sideDominance >= 3;
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
     segments: quality === "fast" ? 48 : quality === "ultra" ? 96 : 72,
@@ -517,7 +530,7 @@ async function run360(files) {
   window.__m360.hasHandle = hasHandle;
   window.__m360.handleRatio = +(handleArea / Math.max(1, bodyArea)).toFixed(3);
   window.__m360.midSpread = +midSpread.toFixed(3);
-  window.__m360.cylMax = CYL_MAX;
+  window.__m360.sideDominance = +sideDominance.toFixed(2);
   const handleMesh = hasHandle ? m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
   let mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   mesh = m360.upright(mesh);
