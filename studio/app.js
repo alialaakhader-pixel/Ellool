@@ -19,6 +19,7 @@ const I18N = {
     badge: "مجاني · بدون حساب · بدون سيرفر",
     drop: "اسحب صورة هنا أو اضغط للاختيار",
     dropSub: "JPG · PNG · WebP · HEIC — بنصغّرها لوحدنا",
+    multiNote: "لأجسام بسيطة زي الكوباية والمزهرية والبرطمان. لو جسمك غير كده، استخدم صورة واحدة.",
     pick: "اختار صورة",
     q1: "سريع", q2: "متوازن", q3: "واقعي",
     hist: "آخر اللي عملته",
@@ -46,6 +47,7 @@ const I18N = {
     badge: "Free · No account · No server",
     drop: "Drag a photo here, or tap to choose",
     dropSub: "JPG · PNG · WebP · HEIC — we downscale for you",
+    multiNote: "For simple objects like a mug, a vase or a jar. If your object is not one of those, use a single photo.",
     pick: "Choose photo",
     q1: "Fast", q2: "Balanced", q3: "Ultra",
     hist: "Recent",
@@ -84,6 +86,7 @@ function applyLang() {
   $("tBadge").textContent = t.badge;
   $("tDrop").textContent = t.drop;
   $("tDropSub").textContent = t.dropSub;
+  if ($("tMultiNote")) $("tMultiNote").textContent = t.multiNote;
   $("pickBtn").textContent = t.pick;
   $("q1").textContent = t.q1; $("q2").textContent = t.q2; $("q3").textContent = t.q3;
   $("tHist").textContent = t.hist;
