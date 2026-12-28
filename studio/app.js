@@ -567,7 +567,19 @@ async function run360(files) {
     window.__m360.method = "hull";
     window.__m360.hasHandle = false;
     window.__m360.hullTris = tris;
-    if (tris < 600) {
+    // disagreeing silhouettes intersect into a thin sliver: that is a shape failure,
+    // not a shape, so it gets the message instead of the model
+    let bx0 = 1e9; let by0 = 1e9; let bz0 = 1e9; let bx1 = -1e9; let by1 = -1e9; let bz1 = -1e9;
+    const P = fused.positions;
+    for (let i = 0; i < P.length; i += 3) {
+      if (P[i] < bx0) bx0 = P[i]; if (P[i] > bx1) bx1 = P[i];
+      if (P[i + 1] < by0) by0 = P[i + 1]; if (P[i + 1] > by1) by1 = P[i + 1];
+      if (P[i + 2] < bz0) bz0 = P[i + 2]; if (P[i + 2] > bz1) bz1 = P[i + 2];
+    }
+    const dims = [bx1 - bx0, by1 - by0, bz1 - bz0];
+    const slim = Math.min(...dims) / Math.max(1e-6, Math.max(...dims));
+    window.__m360.hullSlim = +slim.toFixed(3);
+    if (tris < 600 || slim < 0.18) {
       window.__m360.refused = true;
       $("skel").hidden = true;
       $("err").hidden = false;
