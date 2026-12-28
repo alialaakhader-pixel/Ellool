@@ -568,6 +568,269 @@ function buildCylinderTex(views, srcs, sideIdx, norm, S, W, mapIdx) {
   return cv;
 }
 
+/* ---------- people: a body, not a silhouette ---------- */
+// Revolving or carving a person gives a blob. Build a body instead: a mannequin
+// with named parts, its proportions measured from the front silhouette, and its
+// colours sampled from the photos.
+function personGeometry(m, rows) {
+  const P = []; const N = []; const U = []; const I = [];
+  const uvOf = (row) => [0.5, (row + 0.5) / 8];
+  const pushV = (x, y, z, nx, ny, nz, row) => {
+    P.push(x, y, z); N.push(nx, ny, nz);
+    const uv = uvOf(row); U.push(uv[0], uv[1]);
+    return P.length / 3 - 1;
+  };
+  const quad = (a, b, c, d) => I.push(a, b, c, a, c, d);
+  const loft = (rings, sides, row, capTop, capBottom) => {
+    const base = P.length / 3;
+    for (const r of rings) {
+      for (let s = 0; s < sides; s += 1) {
+        const a = (s / sides) * Math.PI * 2;
+        const x = (r.cx || 0) + Math.cos(a) * r.rx;
+        const z = Math.sin(a) * r.rz;
+        const nx = Math.cos(a) / Math.max(1e-6, r.rx);
+        const nz = Math.sin(a) / Math.max(1e-6, r.rz);
+        const l = Math.hypot(nx, nz) || 1;
+        pushV(x, r.y, z, nx / l, 0, nz / l, row);
+      }
+    }
+    for (let i = 0; i < rings.length - 1; i += 1) {
+      for (let s = 0; s < sides; s += 1) {
+        const a = base + i * sides + s;
+        const b = base + i * sides + ((s + 1) % sides);
+        const c = base + (i + 1) * sides + ((s + 1) % sides);
+        const d = base + (i + 1) * sides + s;
+        quad(a, b, c, d);
+      }
+    }
+    if (capBottom) {
+      const c0 = pushV((rings[0].cx || 0), rings[0].y, 0, 0, -1, 0, row);
+      for (let s = 0; s < sides; s += 1) I.push(c0, base + ((s + 1) % sides), base + s);
+    }
+    if (capTop) {
+      const last = base + (rings.length - 1) * sides;
+      const rl = rings[rings.length - 1];
+      const c1 = pushV((rl.cx || 0), rl.y, 0, 0, 1, 0, row);
+      for (let s = 0; s < sides; s += 1) I.push(c1, last + s, last + ((s + 1) % sides));
+    }
+  };
+  // a limb: rings perpendicular to its own axis
+  const limb = (p0, p1, r0, r1, sides, row) => {
+    const dx = p1[0] - p0[0]; const dy = p1[1] - p0[1]; const dz = p1[2] - p0[2];
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const d = [dx / len, dy / len, dz / len];
+    const up = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    let sx = d[1] * up[2] - d[2] * up[1];
+    let sy = d[2] * up[0] - d[0] * up[2];
+    let sz = d[0] * up[1] - d[1] * up[0];
+    const sl = Math.hypot(sx, sy, sz) || 1;
+    sx /= sl; sy /= sl; sz /= sl;
+    const ux = sy * d[2] - sz * d[1];
+    const uy = sz * d[0] - sx * d[2];
+    const uz = sx * d[1] - sy * d[0];
+    const base = P.length / 3;
+    const steps = [0, 0.5, 1];
+    for (const t of steps) {
+      const cx = p0[0] + dx * t; const cy = p0[1] + dy * t; const cz = p0[2] + dz * t;
+      const rr = r0 + (r1 - r0) * t;
+      for (let k = 0; k < sides; k += 1) {
+        const a = (k / sides) * Math.PI * 2;
+        const ca = Math.cos(a); const sa = Math.sin(a);
+        const nx = sx * ca + ux * sa; const ny = sy * ca + uy * sa; const nz = sz * ca + uz * sa;
+        pushV(cx + nx * rr, cy + ny * rr, cz + nz * rr, nx, ny, nz, row);
+      }
+    }
+    for (let i = 0; i < 2; i += 1) {
+      for (let k = 0; k < sides; k += 1) {
+        const a = base + i * sides + k;
+        const b = base + i * sides + ((k + 1) % sides);
+        const c = base + (i + 1) * sides + ((k + 1) % sides);
+        const dd = base + (i + 1) * sides + k;
+        quad(a, b, c, dd);
+      }
+    }
+  };
+  const H = m.H;
+  const shoulderY = 0.82 * H; const hipY = 0.50 * H; const waistY = 0.60 * H;
+  const chestY = 0.72 * H; const neckY = 0.855 * H; const chinY = 0.875 * H;
+  // torso
+  loft([
+    { y: hipY * 0.96, rx: m.hipW * 0.5, rz: m.hipW * 0.31 },
+    { y: waistY, rx: m.waistW * 0.5, rz: m.waistW * 0.31 },
+    { y: chestY, rx: m.chestW * 0.5, rz: m.chestW * 0.29 },
+    { y: shoulderY, rx: m.shoulderW * 0.5, rz: m.shoulderW * 0.24 },
+  ], 16, rows.shirt, true, true);
+  // pelvis
+  loft([
+    { y: hipY * 0.90, rx: m.hipW * 0.47, rz: m.hipW * 0.29 },
+    { y: hipY * 1.04, rx: m.hipW * 0.50, rz: m.hipW * 0.31 },
+  ], 16, rows.trousers, true, true);
+  // neck
+  limb([0, shoulderY - 0.01 * H, 0], [0, chinY, 0], 0.032 * H, 0.028 * H, 10, rows.skin);
+  // head: an ellipsoid
+  const hr = m.headW * 0.5;
+  loft([
+    { y: chinY - 0.012 * H, rx: hr * 0.62, rz: hr * 0.62 },
+    { y: chinY + 0.03 * H, rx: hr * 0.95, rz: hr * 0.95 },
+    { y: chinY + 0.075 * H, rx: hr, rz: hr * 1.02 },
+    { y: H - 0.018 * H, rx: hr * 0.72, rz: hr * 0.78 },
+    { y: H, rx: hr * 0.18, rz: hr * 0.2 },
+  ], 14, rows.skin, true, true);
+  // hair: a slightly larger shell over the top of the head
+  loft([
+    { y: chinY + 0.062 * H, rx: hr * 1.02, rz: hr * 1.04 },
+    { y: H - 0.016 * H, rx: hr * 0.74, rz: hr * 0.80 },
+    { y: H + 0.004 * H, rx: hr * 0.16, rz: hr * 0.18 },
+  ], 14, rows.hair, true, false);
+  // arms, held a little away from the body
+  for (const sgn of [-1, 1]) {
+    const sx0 = sgn * m.shoulderW * 0.46;
+    const elbow = [sgn * m.shoulderW * 0.60, 0.63 * H, 0];
+    const wrist = [sgn * m.shoulderW * 0.66, 0.47 * H, 0.01 * H];
+    limb([sx0, shoulderY - 0.01 * H, 0], elbow, 0.042 * H, 0.032 * H, 10, rows.shirt);
+    limb(elbow, wrist, 0.032 * H, 0.024 * H, 10, rows.skin);
+    limb(wrist, [wrist[0] + sgn * 0.006 * H, 0.41 * H, wrist[2] + 0.004 * H], 0.026 * H, 0.018 * H, 8, rows.skin);
+  }
+  // legs and feet
+  for (const sgn of [-1, 1]) {
+    const hip = [sgn * m.hipW * 0.24, hipY * 0.98, 0];
+    const knee = [sgn * m.hipW * 0.22, 0.27 * H, 0.004 * H];
+    const ankle = [sgn * m.hipW * 0.20, 0.055 * H, 0];
+    limb(hip, knee, 0.068 * H, 0.046 * H, 12, rows.trousers);
+    limb(knee, ankle, 0.046 * H, 0.028 * H, 12, rows.trousers);
+    // foot
+    const fx = ankle[0]; const fw = 0.048 * H; const fl = 0.115 * H; const fh = 0.035 * H;
+    loft([
+      { y: 0, rx: fw * 0.9, rz: fl * 0.5, cx: fx },
+      { y: fh, rx: fw * 0.8, rz: fl * 0.34, cx: fx },
+    ], 10, rows.shoes, true, true);
+    // shift the foot forward a little
+    for (let i = P.length / 3 - 20; i < P.length / 3; i += 1) P[i * 3 + 2] += fl * 0.28;
+  }
+  // faces must point outward: measure each triangle against the body axis
+  const tri = I.length / 3;
+  for (let t = 0; t < tri; t += 1) {
+    const a = I[t * 3] * 3; const b = I[t * 3 + 1] * 3; const c = I[t * 3 + 2] * 3;
+    const e1x = P[b] - P[a]; const e1y = P[b + 1] - P[a + 1]; const e1z = P[b + 2] - P[a + 2];
+    const e2x = P[c] - P[a]; const e2y = P[c + 1] - P[a + 1]; const e2z = P[c + 2] - P[a + 2];
+    const nx = e1y * e2z - e1z * e2y; const ny = e1z * e2x - e1x * e2z; const nz = e1x * e2y - e1y * e2x;
+    const gx = (P[a] + P[b] + P[c]) / 3; const gy = (P[a + 1] + P[b + 1] + P[c + 1]) / 3; const gz = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
+    const dx = gx; const dy = gy - H * 0.5; const dz = gz;
+    if (nx * dx + ny * dy + nz * dz < 0) {
+      const tmp = I[t * 3 + 1]; I[t * 3 + 1] = I[t * 3 + 2]; I[t * 3 + 2] = tmp;
+    }
+  }
+  // smooth vertex normals from the faces
+  const NN = new Float32Array(P.length);
+  for (let t = 0; t < tri; t += 1) {
+    const a = I[t * 3] * 3; const b = I[t * 3 + 1] * 3; const c = I[t * 3 + 2] * 3;
+    const e1x = P[b] - P[a]; const e1y = P[b + 1] - P[a + 1]; const e1z = P[b + 2] - P[a + 2];
+    const e2x = P[c] - P[a]; const e2y = P[c + 1] - P[a + 1]; const e2z = P[c + 2] - P[a + 2];
+    const nx = e1y * e2z - e1z * e2y; const ny = e1z * e2x - e1x * e2z; const nz = e1x * e2y - e1y * e2x;
+    for (const ii of [a, b, c]) { NN[ii] += nx; NN[ii + 1] += ny; NN[ii + 2] += nz; }
+  }
+  for (let i = 0; i < NN.length; i += 3) {
+    const l = Math.hypot(NN[i], NN[i + 1], NN[i + 2]) || 1;
+    NN[i] /= l; NN[i + 1] /= l; NN[i + 2] /= l;
+  }
+  return { positions: new Float32Array(P), normals: NN, uvs: new Float32Array(U), indices: new Uint32Array(I) };
+}
+
+function personColours(p) {
+  const m = p.m; const w = p.w; const h = p.h;
+  let x0 = w; let x1 = -1; let y0 = h; let y1 = -1;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      if (!m[y * w + x]) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  const out = { skin: [214, 172, 138], hair: [42, 32, 28], shirt: [60, 60, 66], trousers: [70, 70, 78], shoes: [30, 30, 34] };
+  if (x1 < x0 || y1 < y0) return out;
+  let dat = null;
+  try { dat = p.canvas.getContext("2d").getImageData(0, 0, w, h).data; } catch (e) { return out; }
+  const band = (f0, f1) => {
+    const ya = y0 + (y1 - y0) * f0; const yb = y0 + (y1 - y0) * f1;
+    let r = 0; let g = 0; let b = 0; let n = 0;
+    for (let y = Math.floor(ya); y <= Math.ceil(yb); y += 1) {
+      if (y < 0 || y >= h) continue;
+      for (let x = x0; x <= x1; x += 1) {
+        if (!m[y * w + x]) continue;
+        const k = (y * w + x) * 4;
+        if (dat[k + 3] < 200) continue;
+        r += dat[k]; g += dat[k + 1]; b += dat[k + 2]; n += 1;
+      }
+    }
+    if (n < 20) return null;
+    return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+  };
+  const hair = band(0.005, 0.055);
+  const face = band(0.075, 0.13);
+  const shirt = band(0.30, 0.48);
+  const legs = band(0.62, 0.82);
+  const feet = band(0.94, 1.0);
+  if (hair) out.hair = hair;
+  if (face) out.skin = face;
+  if (shirt) out.shirt = shirt;
+  if (legs) out.trousers = legs;
+  if (feet) out.shoes = feet;
+  return out;
+}
+function personPalette(c) {
+  const cv = document.createElement("canvas");
+  cv.width = 8; cv.height = 8;
+  const g = cv.getContext("2d");
+  const rows = [c.skin, c.hair, c.shirt, c.trousers, c.shoes, c.skin, c.skin, c.skin];
+  rows.forEach((rgb, i) => {
+    g.fillStyle = "rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ")";
+    g.fillRect(0, i, 8, 1);
+  });
+  return cv;
+}
+// the silhouette decides the build: a standing figure is tall and narrow
+function personMeasure(mask, S) {
+  let y0 = -1; let y1 = -1;
+  const lo = new Int32Array(S).fill(-1); const hi = new Int32Array(S).fill(-1);
+  for (let y = 0; y < S; y += 1) {
+    for (let x = 0; x < S; x += 1) {
+      if (!mask[y * S + x]) continue;
+      if (y0 < 0) y0 = y;
+      y1 = y;
+      if (lo[y] < 0) lo[y] = x;
+      hi[y] = x;
+    }
+  }
+  if (y0 < 0) return null;
+  const Hpx = y1 - y0 + 1;
+  const span = (f0, f1, pick) => {
+    let best = pick === "min" ? 1e9 : -1;
+    const a = Math.floor(y0 + Hpx * f0); const b = Math.ceil(y0 + Hpx * f1);
+    for (let y = a; y <= b; y += 1) {
+      if (y < 0 || y >= S || lo[y] < 0) continue;
+      const w = hi[y] - lo[y] + 1;
+      if (pick === "min") { if (w < best) best = w; } else if (w > best) best = w;
+    }
+    return best === 1e9 || best < 0 ? null : best;
+  };
+  const head = span(0.02, 0.13, "max");
+  const shoulder = span(0.14, 0.26, "max");
+  const chest = span(0.26, 0.36, "max");
+  const waist = span(0.38, 0.50, "min");
+  const hip = span(0.50, 0.60, "max");
+  const f = (v, d) => (v ? v / Hpx : d);
+  const H = 1.72;
+  return {
+    H,
+    aspect: Hpx / Math.max(1, (Math.max(...Array.from(hi)) - Math.min(...Array.from(lo).filter((v) => v >= 0)))),
+    headW: Math.min(0.19, Math.max(0.09, f(head, 0.13))) * H,
+    shoulderW: Math.min(0.34, Math.max(0.16, f(shoulder, 0.22))) * H,
+    chestW: Math.min(0.32, Math.max(0.15, f(chest, 0.20))) * H,
+    waistW: Math.min(0.28, Math.max(0.11, f(waist, 0.16))) * H,
+    hipW: Math.min(0.30, Math.max(0.13, f(hip, 0.18))) * H,
+  };
+}
+
 async function run(file) {
   if (running) return;
   running = true;
@@ -805,7 +1068,28 @@ async function run360(files) {
     planCv = planCvOf(tie);
   }
   if (window.__m360) window.__m360.planCv = +planCv.toFixed(3);
-  const confident = best.score >= 0.7 && planCv <= 0.18;
+  // a standing figure is tall and narrow; it must never be revolved
+  const personGuess = (() => {
+    let bestAsp = 0;
+    for (const v of norm) {
+      let y0 = -1; let y1 = -1; let x0 = S; let x1 = -1;
+      for (let y = 0; y < S; y += 1) {
+        for (let x = 0; x < S; x += 1) {
+          if (!v.m[y * S + x]) continue;
+          if (y0 < 0) y0 = y;
+          y1 = y;
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+        }
+      }
+      if (y0 < 0 || x1 < x0) continue;
+      const asp = (y1 - y0 + 1) / (x1 - x0 + 1);
+      if (asp > bestAsp) bestAsp = asp;
+    }
+    return bestAsp >= 1.9;
+  })();
+  if (window.__m360) window.__m360.personGuess = personGuess;
+  const confident = !personGuess && best.score >= 0.7 && planCv <= 0.18;
   const flatDepth = new Uint8Array(S * S).fill(128);
   const sideIdx = src.map((_, i) => i).filter((i) => i !== topIdx);
   const sideDepth = depths
@@ -1080,6 +1364,30 @@ async function run360(files) {
         window.__m360.hullTris = bm.indices.length / 3;
       }
     }
+    if (!mesh && frBb0) {
+      // a person is not a solid of revolution and never a carved silhouette: build
+      // a body and fit it to the measurements instead
+      const asp = frBb0.h / Math.max(1, frBb0.w);
+      const personLike = asp >= 1.9;
+      if (personLike) {
+        const meas = personMeasure(usedViews[frPick].mask, S);
+        const frontPhoto = src[sideIdx[frPick]];
+        if (meas && frontPhoto) {
+          const cols5 = personColours(frontPhoto);
+          const rowsIdx = { skin: 0, hair: 1, shirt: 2, trousers: 3, shoes: 4 };
+          const pm = personGeometry(meas, rowsIdx);
+          pm.person = true;
+          pm.palette = personPalette(cols5);
+          mesh = pm;
+          window.__m360.method = "person";
+          window.__m360.hasHandle = false;
+          window.__m360.hullTris = pm.indices.length / 3;
+          window.__m360.personDims = [meas.shoulderW, meas.hipW, meas.waistW, meas.headW].map((v) => +v.toFixed(2));
+          window.__m360.personCols = cols5;
+          window.__m360.personTwo = false;
+        }
+      }
+    }
     if (!mesh) {
     const fused0 = fc.fuseViews(usedViews, { resolution: res, extent: 1, atlasCols: 2 });
     fused = fused0;
@@ -1239,7 +1547,7 @@ async function run360(files) {
   const handleMesh = ((hasHandle && ringOk) || hEst) ? m360.mugHandle(bodyR, hEst || { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
   mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   }
-  if (!mesh.box) mesh = m360.upright(mesh);
+  if (!mesh.box && !mesh.person) mesh = m360.upright(mesh);
   window.__m360.tris = mesh.indices.length / 3;
   setStage(2, "done"); progress(72);
 
@@ -1250,8 +1558,9 @@ async function run360(files) {
   // the real pixels. Anything missing keeps the neutral grey.
   const isBox = !!(mesh && mesh.box);
   const isHull = !isBox && window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
+  const isPerson = !!(mesh && mesh.person);
   let cylCanvas = null;
-  if (!isBox && !isHull && usedViews && usedViews.length > 1) {
+  if (!isBox && !isHull && !isPerson && usedViews && usedViews.length > 1) {
     try {
       const mapIdx = (i) => (pickInfo.chosen && pickInfo.chosen[i] !== undefined ? pickInfo.chosen[i] : i);
       cylCanvas = buildCylinderTex(usedViews, src, sideIdx, norm, S, quality === "fast" ? 320 : 448, mapIdx);
@@ -1274,13 +1583,18 @@ async function run360(files) {
   let textured = 0;
   const toNorm = (u) => (pickInfo.chosen && pickInfo.chosen[u] !== undefined ? pickInfo.chosen[u] : u);
   try {
+    if (isPerson && mesh.palette) {
+      ag.setTransform(1, 0, 0, 1, 0, 0);
+      ag.drawImage(mesh.palette, 0, 0, cell, cell);
+      textured += 1;
+    }
     if (cylCanvas) {
       ag.setTransform(1, 0, 0, 1, 0, 0);
       ag.drawImage(cylCanvas, 0, 0, cell, cell);
       textured += 1;
     }
     for (let k = 0; k < cellsN; k += 1) {
-      if (cylCanvas) break;
+      if (cylCanvas || isPerson) break;
       // every cell holds the same photo: the uv picks a cell per face, and two
       // photos that do not line up to the pixel band the surface light/dark
       // the box picks its own front and side views; map them back to the norm index
@@ -1385,7 +1699,9 @@ async function run360(files) {
     window.__m360.faceRect = [+(rF.u1 - rF.u0).toFixed(3), +(rF.v1 - rF.v0).toFixed(3)];
   }
   if (window.__m360) window.__m360.textured = textured;
-  if (cylCanvas && mesh.uvs) {
+  if (isPerson) {
+    // the body's uvs already point at its palette rows
+  } else if (cylCanvas && mesh.uvs) {
     // the strip already carries the whole barrel: u is the angle, v the height
     const U = mesh.uvs; const P = mesh.positions;
     for (let i = 0, j = 0; i < U.length; i += 2, j += 3) {
