@@ -604,9 +604,20 @@ async function run360(files) {
   // the plan view is a guess, and two near-tied guesses can disagree about whether
   // the footprint is round. Take the least round of them, so the answer does not
   // depend on which photo happened to win the tie.
+  // break a tie between equally good plan views by the widest mask, so the answer
+  // does not depend on the order the photos were picked in. Taking the worst of the
+  // near-ties instead turned real mugs into hulls.
   let planCv = planCvOf(best.tp);
   if (USE_PICK) {
-    for (const cd of cands) if (cd.score >= best.score - 0.05) planCv = Math.max(planCv, planCvOf(cd.tp));
+    const rawA = (mm) => { let c = 0; for (let i = 0; i < mm.m.length; i += 1) c += mm.m[i] ? 1 : 0; return c; };
+    let tie = best.tp;
+    let tieArea = rawA(tie);
+    for (const cd of cands) {
+      if (Math.abs(cd.score - best.score) > 0.002) continue;
+      const a2 = rawA(cd.tp);
+      if (a2 > tieArea) { tie = cd.tp; tieArea = a2; }
+    }
+    planCv = planCvOf(tie);
   }
   if (window.__m360) window.__m360.planCv = +planCv.toFixed(3);
   const confident = best.score >= 0.7 && planCv <= 0.18;
