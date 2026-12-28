@@ -579,7 +579,17 @@ async function run360(files) {
     const dims = [bx1 - bx0, by1 - by0, bz1 - bz0];
     const slim = Math.min(...dims) / Math.max(1e-6, Math.max(...dims));
     window.__m360.hullSlim = +slim.toFixed(3);
-    if (tris < 600 || slim < 0.18) {
+    // how much of the space the hull actually fills: silhouettes that disagree carve
+    // each other down to a thin sheet, and a sheet is a failed shape, not a shape
+    const VR = 40;
+    const carved = m360.carveHull(views.map((v) => ({ m: v.mask, w: S, h: S, angle: v.angle, sin: Math.sin(v.angle), cos: Math.cos(v.angle) })), VR, 1, top);
+    let fill = 0;
+    for (let i = 0; i < carved.solid.length; i += 1) fill += carved.solid[i];
+    const bboxVol = Math.max(1e-6, dims[0] * dims[1] * dims[2]);
+    const solidVol = (fill / (VR * VR * VR));
+    const fillRatio = solidVol / bboxVol;
+    window.__m360.hullFill = +fillRatio.toFixed(3);
+    if (tris < 600 || slim < 0.18 || fillRatio < 0.35) {
       window.__m360.refused = true;
       $("skel").hidden = true;
       $("err").hidden = false;
