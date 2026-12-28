@@ -893,7 +893,7 @@ async function run360(files) {
           u0: (k + bb.x0 / S) / 2, u1: (k + (bb.x1 + 1) / S) / 2,
           v0: 1 - (bb.y1 + 1) / S, v1: 1 - bb.y0 / S,
         });
-        boxUV = { front: fr, side: si, rectF: cellRect(0, frBb), rectS: cellRect(1, siBb || frBb) };
+        boxUV = { front: fr, side: si, rectF: cellRect(0, frBb), rectS: cellRect(1, siBb || frBb), bbF: frBb, bbS: siBb || frBb, W, H, D };
         const bm = boxGeometry(W, H, D, boxUV.rectF, boxUV.rectS);
         window.__m360.boxDims = [+W.toFixed(2), +H.toFixed(2), +D.toFixed(2)];
         window.__m360.boxFront = fr;
@@ -1111,8 +1111,27 @@ async function run360(files) {
     ag.fillRect(0, 0, atlas.width, atlas.height);
     textured = 0;
   }
+  if (isBox && boxUV && boxUV.bbF) {
+    const rectOf = (k, bb, vi) => {
+      const st = norm[toNorm(vi)];
+      if (!st || !st.cx) return { u0: k / 2, u1: (k + 1) / 2, v0: 0, v1: 1 };
+      const sc = (cell * st.scale) / S;
+      const ox = (k % cols) * cell + cell * (0.5 - (st.cx * st.scale) / S);
+      const oy = Math.floor(k / cols) * cell + cell * ((S - 1) / S - (st.maxy * st.scale) / S);
+      const x0 = Math.max(0, ox + bb.x0 * sc); const x1 = Math.min(atlas.width, ox + (bb.x1 + 1) * sc);
+      const y0 = Math.max(0, oy + bb.y0 * sc); const y1 = Math.min(atlas.height, oy + (bb.y1 + 1) * sc);
+      if (x1 <= x0 || y1 <= y0) return { u0: k / 2, u1: (k + 1) / 2, v0: 0, v1: 1 };
+      return { u0: x0 / atlas.width, u1: x1 / atlas.width, v0: 1 - y1 / atlas.height, v1: 1 - y0 / atlas.height };
+    };
+    const rF = rectOf(0, boxUV.bbF, boxUV.front);
+    const rS = rectOf(1, boxUV.bbS, boxUV.side >= 0 ? boxUV.side : boxUV.front);
+    const bm2 = boxGeometry(boxUV.W, boxUV.H, boxUV.D, rF, rS);
+    mesh = bm2;
+    window.__m360.hullTris = bm2.indices.length / 3;
+    window.__m360.tris = bm2.indices.length / 3;
+  }
   if (window.__m360) window.__m360.textured = textured;
-  if (!isHull && mesh.uvs) {
+  if (!isHull && !isBox && mesh.uvs) {
     // u used to be stretched across the whole photo, background included, which is
     // where the long streaks came from. Wrap it around the object instead: at each
     // height, the front of the body samples the middle of that row's silhouette and
@@ -1502,6 +1521,8 @@ async function maybeConvertHeic(file) {
   if (sniffKind(head) !== "heic") return file;
   // Safari opens HEIC itself; everything else needs a decoder, loaded only when asked for
   try {
+    // heic2any ships as a UMD bundle: a dynamic import() returns an empty module,
+    // so it has to be loaded as a classic script and read off window.
     const convert = await new Promise((res, rej) => {
       if (window.heic2any) { res(window.heic2any); return; }
       const tag = document.createElement("script");
