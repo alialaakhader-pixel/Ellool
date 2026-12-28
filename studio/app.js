@@ -432,31 +432,29 @@ async function run360(files) {
     areas: norm.map(areaOf),
     topArea: top ? areaOf(top) : 0,
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
+    method: "lathe",
   };
-  const R = quality === "realistic" ? 128 : quality === "fast" ? 64 : 80;
-  // the top-down plan is only a guess about which photo was taken from above;
-  // used as a hard constraint a wrong guess shelves the body, so the carve runs on
-  // the side silhouettes alone and the plan only shapes the handle
-  let solid = m360.carveMug(views, R, 1, null, { votes: 99, reach: 0 });
-  solid = m360.largestComponent(solid, R);
-  let bodyMesh = fc.fuseViews(views, { resolution: R, extent: 1, tolerance: 5, solid });
-  bodyMesh = m360.smoothMesh(bodyMesh, { rounds: 12, lambda: 0.55, mu: -0.58 });
-  bodyMesh = m360.despike(bodyMesh, { rounds: 3 });
-  const hp = m360.handleParamsFromTop(top, 1);
-  let bodyR = 0;
-  for (let z = 0; z < R; z += 1) {
-    for (let y = 0; y < R; y += 1) {
-      for (let x = 0; x < R; x += 1) {
-        if (!solid[(z * R + y) * R + x]) continue;
-        const px = -0.5 + (x + 0.5) / R;
-        const pz = -0.5 + (z + 0.5) / R;
-        const d = Math.hypot(px, pz);
-        if (d > bodyR) bodyR = d;
-      }
-    }
-  }
+  // The body is a solid of revolution: take the widest side silhouette, revolve
+  // its profile, and attach the handle as its own piece. Intersecting every photo
+  // on a voxel grid kept every jagged edge of every photo in the surface.
+  let profIdx = 0, profArea = -1;
+  norm.forEach((mm, i) => {
+    let c = 0;
+    for (let k = 0; k < mm.m.length; k += 1) c += mm.m[k] ? 1 : 0;
+    if (c > profArea) { profArea = c; profIdx = i; }
+  });
+  const profSplit = m360.splitHandle({ m: norm[profIdx].m, w: S, h: S }) || {};
+  const profMask = profSplit.body || norm[profIdx].m;
+  const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
+    extent: 1,
+    segments: quality === "fast" ? 48 : quality === "realistic" ? 96 : 72,
+    profileSmooth: 3,
+  });
+  if (!bodyMesh.indices.length) throw new Error("profile too thin to revolve");
+  const bodyR = bodyMesh.radius || 0.24;
+  const hp = m360.handleParams([{ mask: norm[profIdx].m, w: S, h: S, angle: 0 }], null, 1);
   hp.bodyRadius = bodyR;
-  hp.reach = Math.max(hp.reach, 0.09);
+  hp.reach = Math.max(hp.reach, 0.1);
   hp.spanY = 0.5;
   let mesh = m360.appendGeometry(bodyMesh, m360.torusGeometry(hp));
   mesh = m360.upright(mesh);

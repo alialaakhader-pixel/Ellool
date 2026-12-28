@@ -615,3 +615,117 @@ export function despike(mesh, opts = {}) {
   }
   return { positions: pos, normals: mesh.normals, uvs: mesh.uvs, indices: mesh.indices };
 }
+
+// Revolve a side silhouette around the vertical axis. Intersecting several
+// silhouettes on a voxel grid always leaves the jagged edges of every photo in
+// the surface; a lathe takes one clean profile and produces a smooth body by
+// construction, which is what a mug (a solid of revolution) wants.
+export function latheBody(mask, opts = {}) {
+  const extent = opts.extent === undefined ? 1 : opts.extent;
+  const segments = opts.segments || 64;
+  const m = mask.m, w = mask.w, h = mask.h;
+  // horizontal centre of the silhouette, so the profile radius is measured from
+  // the axis the object actually turns around
+  let lo = w, hi = -1, top = h, bot = -1;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      if (!m[y * w + x]) continue;
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+      if (y < top) top = y;
+      if (y > bot) bot = y;
+    }
+  }
+  if (hi < lo) return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), indices: [] };
+  const cx = (lo + hi + 1) / 2;
+  const rows = [];
+  for (let y = top; y <= bot; y += 1) {
+    let minx = w, maxx = -1;
+    for (let x = 0; x < w; x += 1) {
+      if (!m[y * w + x]) continue;
+      if (x < minx) minx = x;
+      if (x > maxx) maxx = x;
+    }
+    if (maxx < minx) continue;
+    // half the row's own width: a handle stub on one side cannot drag the profile
+    // out of round the way a shared centre would
+    const rpx = (maxx - minx + 1) / 2;
+    rows.push({ y, r: rpx / Math.max(1, bot - top + 1) * extent });
+  }
+  if (rows.length < 3) return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), indices: [] };
+  // thin protrusions (a handle top, a reflection, a bit of background) would
+  // revolve into a spike; keep only the rows that are actually body-wide
+  const maxR = Math.max(...rows.map((r) => r.r));
+  const wide = rows.map((r) => r.r >= maxR * 0.55);
+  let peak = 0;
+  rows.forEach((r, i) => { if (r.r === maxR) peak = i; });
+  let a0 = peak, b0 = peak;
+  while (a0 > 0 && wide[a0 - 1]) a0 -= 1;
+  while (b0 < rows.length - 1 && wide[b0 + 1]) b0 += 1;
+  rows.splice(0, rows.length, ...rows.slice(a0, b0 + 1));
+  top = rows[0].y; bot = rows[rows.length - 1].y;
+  // gentle 3-tap smoothing of the profile removes the pixel steps before revolve
+  const smooth = opts.profileSmooth === undefined ? 2 : opts.profileSmooth;
+  for (let pass = 0; pass < smooth; pass += 1) {
+    const next = rows.map((r) => r.r);
+    for (let i = 1; i < rows.length - 1; i += 1) next[i] = (rows[i - 1].r + rows[i].r * 2 + rows[i + 1].r) / 4;
+    rows.forEach((r, i) => { r.r = next[i]; });
+  }
+  const yOf = (row) => extent * 0.5 - ((row.y + 0.5 - top) / (bot - top + 1)) * extent;
+  const positions = [], uvs = [], indices = [];
+  const ringStart = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    ringStart.push(positions.length / 3);
+    const y = yOf(rows[i]);
+    const r = Math.max(rows[i].r, extent * 0.004);
+    for (let j = 0; j <= segments; j += 1) {
+      const a = (j / segments) * Math.PI * 2;
+      positions.push(Math.cos(a) * r, y, Math.sin(a) * r);
+      uvs.push(j / segments, i / (rows.length - 1));
+    }
+  }
+  const per = segments + 1;
+  for (let i = 0; i < rows.length - 1; i += 1) {
+    for (let j = 0; j < segments; j += 1) {
+      const a = ringStart[i] + j, b = ringStart[i] + j + 1;
+      const c = ringStart[i + 1] + j + 1, d = ringStart[i + 1] + j;
+      indices.push(a, d, c, a, c, b);
+    }
+  }
+  // flat caps so the mesh is closed and the GLB reader has no holes to fill
+  const cap = (ringIndex, up) => {
+    const y = yOf(rows[ringIndex]);
+    const centre = positions.length / 3;
+    positions.push(0, y, 0);
+    uvs.push(0.5, 0.5);
+    for (let j = 0; j < segments; j += 1) {
+      const a = ringStart[ringIndex] + j, b = ringStart[ringIndex] + j + 1;
+      if (up) indices.push(centre, a, b);
+      else indices.push(centre, b, a);
+    }
+  };
+  cap(0, false);
+  cap(rows.length - 1, true);
+  // normals from face normals
+  const normals = new Float32Array(positions.length);
+  for (let i = 0; i < indices.length; i += 3) {
+    const ia = indices[i] * 3, ib = indices[i + 1] * 3, ic = indices[i + 2] * 3;
+    const e1x = positions[ib] - positions[ia], e1y = positions[ib + 1] - positions[ia + 1], e1z = positions[ib + 2] - positions[ia + 2];
+    const e2x = positions[ic] - positions[ia], e2y = positions[ic + 1] - positions[ia + 1], e2z = positions[ic + 2] - positions[ia + 2];
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    normals[ia] += nx; normals[ia + 1] += ny; normals[ia + 2] += nz;
+    normals[ib] += nx; normals[ib + 1] += ny; normals[ib + 2] += nz;
+    normals[ic] += nx; normals[ic + 1] += ny; normals[ic + 2] += nz;
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    normals[i] /= l; normals[i + 1] /= l; normals[i + 2] /= l;
+  }
+  return {
+    positions: new Float32Array(positions),
+    normals,
+    uvs: new Float32Array(uvs),
+    indices,
+    radius: Math.max(...rows.map((r) => r.r)),
+  };
+}
