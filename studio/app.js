@@ -454,8 +454,16 @@ async function run360(files) {
   const bodyR = bodyMesh.radius || 0.24;
   // the handle is its own piece: a vertical ring standing at the body's side,
   // overlapping the wall so the two read as one object
-  const handleMesh = m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 });
-  let mesh = m360.appendGeometry(bodyMesh, handleMesh);
+  // only a silhouette that really carries a handle gets one; a vase must come out
+  // as a vase, not as a mug with a ring bolted on
+  const areaOfMask = (mm) => { let c = 0; for (let i = 0; i < mm.length; i += 1) c += mm[i] ? 1 : 0; return c; };
+  const bodyArea = areaOfMask(profMask);
+  const handleArea = profSplit.handle ? areaOfMask(profSplit.handle) : 0;
+  const hasHandle = handleArea > bodyArea * 0.06;
+  window.__m360.hasHandle = hasHandle;
+  window.__m360.handleRatio = +(handleArea / Math.max(1, bodyArea)).toFixed(3);
+  const handleMesh = hasHandle ? m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
+  let mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   mesh = m360.upright(mesh);
   window.__m360.tris = mesh.indices.length / 3;
   setStage(2, "done"); progress(72);
