@@ -34,6 +34,7 @@ const I18N = {
     foot: "مجاني للأبد · الصور مش بتطلع من جهازك · Depth Anything + WebGL",
     stages: ["تحليل الصورة والإضاءة", "توليد خريطة العمق", "بناء الشكل ثلاثي الأبعاد", "تطبيق النسيج والإضاءة", "تحسين الميش للموبايل", "الضغط النهائي (GLB)"],
     errImage: "الملف ده مش صورة مقروءة. جرّب JPG أو PNG.",
+    errRead: "المتصفح مش قادر يقرا الملف ده. جرّب تختار الصورة من «الملفات» بدل جوجل فوتوز، أو صوّرها تاني.",
     errHeic: "صور HEIC (آيفون) مش بتتفتح على المتصفح ده. حوّلها لـ JPG من الإعدادات ← الكاميرا ← التنسيقات.",
     errGeneric: "حصلت مشكلة. جرّب تاني — لو فضلت، جرّب صورة أصغر.",
     notSimple: "الشكل ده مش بسيط (مش كوباية ولا فازة ولا برطمان)، فمش هعرض لك مجسم غلط. جرّب تقص الصورة على الجسم بس، أو استخدم صورة واحدة.",
@@ -70,6 +71,7 @@ const I18N = {
     foot: "Free forever · Photos never leave your device · Depth Anything + WebGL",
     stages: ["Analyzing image & lighting", "Generating depth map", "Reconstructing geometry", "Applying texture & light", "Optimizing mesh for mobile", "Final compression (GLB)"],
     errImage: "That file is not a readable image. Try JPG or PNG.",
+    errRead: "The browser could not read that file. Pick it from Files instead of Google Photos, or take the photo again.",
     errHeic: "HEIC photos (iPhone) do not open in this browser. Switch the camera format to JPG, or convert the photo first.",
     errGeneric: "Something went wrong. Try again — a smaller photo usually helps.",
     notSimple: "This object is not a simple round one (not a mug, a vase or a jar), so it will not show a wrong model. Crop to the object, or use a single photo.",
@@ -185,16 +187,42 @@ function fileToDataUrl(file) {
     r.readAsDataURL(file);
   });
 }
+// A phone hands back a file handle the browser may lose, and reading a 10 MB photo
+// into a data URL is where Android gives up ("read"). Decode the blob directly and
+// keep the data URL as a last resort: nothing here needs the base64 copy.
 async function prepare(file) {
-  const url = await fileToDataUrl(file);
-  const img = await loadImage(url);
-  const scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
-  const w = Math.max(1, Math.round(img.width * scale));
-  const h = Math.max(1, Math.round(img.height * scale));
+  let src = null;
+  let objUrl = null;
+  if (typeof createImageBitmap === "function") {
+    try { src = await createImageBitmap(file); } catch (e) { src = null; }
+  }
+  if (!src) {
+    try {
+      objUrl = URL.createObjectURL(file);
+      src = await loadImage(objUrl);
+    } catch (e) {
+      if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
+      src = null;
+    }
+  }
+  if (!src) {
+    const dataUrl = await fileToDataUrl(file);
+    src = await loadImage(dataUrl);
+  }
+  const sw = src.width || src.naturalWidth || 1;
+  const sh = src.height || src.naturalHeight || 1;
+  const scale = Math.min(1, MAX_SIDE / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * scale));
+  const h = Math.max(1, Math.round(sh * scale));
   const canvas = document.createElement("canvas");
   canvas.width = w; canvas.height = h;
-  canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-  return { canvas, dataUrl: canvas.toDataURL("image/jpeg", 0.92), w, h };
+  canvas.getContext("2d").drawImage(src, 0, 0, w, h);
+  if (objUrl) URL.revokeObjectURL(objUrl);
+  if (src.close) { try { src.close(); } catch (e) { /* bitmap already released */ } }
+  const out = { canvas, w, h };
+  // only the hidden depth path wants base64; make it on demand
+  Object.defineProperty(out, "dataUrl", { get: () => canvas.toDataURL("image/jpeg", 0.92) });
+  return out;
 }
 function textureBlob(canvas, maxTex) {
   const scale = Math.min(1, maxTex / Math.max(canvas.width, canvas.height));
@@ -512,7 +540,7 @@ async function run(file) {
     const status = (raw.match(/\b([45]\d\d)\b/) || [])[1] || "";
     // never hide the real reason: the status and the host are what tells us whether
     // the depth model could not be fetched or the page itself failed
-    let msg = /heic/i.test(raw) ? t.errHeic : (/img|image|read/.test(raw) ? t.errImage : t.errGeneric);
+    let msg = /read/i.test(raw) ? t.errRead : (/heic/i.test(raw) ? t.errHeic : (/img|image/.test(raw) ? t.errImage : t.errGeneric));
     if (status || host) msg += " — " + [status ? ("HTTP " + status) : "", host].filter(Boolean).join(" · ");
     if (status || host || /fetch|network|model|onnx|depth|load/i.test(raw)) msg += "\n" + t.netHint;
     $("err").textContent = msg;
@@ -550,10 +578,18 @@ async function run360(files) {
 
   setStage(0, "run");
   const prepped = [];
+  let unreadable = 0;
   for (const f of files.slice(0, MAX_PHOTOS)) {
-    const file = await maybeConvertHeic(f);
-    prepped.push(await prepare(file));
+    // one photo the browser cannot decode must not sink the whole set
+    try {
+      const file = await maybeConvertHeic(f);
+      prepped.push(await prepare(file));
+    } catch (e) {
+      unreadable += 1;
+    }
   }
+  if (!prepped.length) throw new Error("read");
+  if (window.__m360) window.__m360.unreadable = unreadable;
   setStage(0, "done"); progress(18);
 
   setStage(1, "run");
@@ -2121,7 +2157,9 @@ function startPipeline(picked) {
   if (list.length > 1) {
     run360(list).catch((e) => {
       // never swap the result silently: say what the 360 pass hit, then fall back
-      const msg = "360: " + (e && e.message ? e.message : e);
+      const t = I18N[lang];
+      const raw2 = String((e && e.message) || e || "");
+      const msg = /read/i.test(raw2) ? t.errRead : (t.errGeneric + " (" + raw2 + ")");
       window.__errStack = e && e.stack ? String(e.stack).slice(0, 400) : "";
       run(list[0]).finally(() => { $("err").hidden = false; $("err").textContent = msg; });
     });
