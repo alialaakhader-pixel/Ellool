@@ -1160,7 +1160,8 @@ async function run360(files) {
   // the cross-view agreement is the only confidence signal there is: below it the
   // silhouette does not describe this object, so the shape is dimmed behind a plain
   // warning instead of being presented as a trustworthy result
-  showShapeWarning(confident ? null : (window.__m360 && window.__m360.method === "hull" ? (window.__m360.weak ? "hull2" : "hull") : "shape"));
+  const mm2 = window.__m360 || {};
+  showShapeWarning(confident ? null : (mm2.method === "hull" ? (mm2.weak ? "hull2" : "hull") : (mm2.method === "box" ? "hull" : "shape")));
   await showModel(url, glb, stats);
   await setModel(mesh, atlas, stats, glb);
   setStage(5, "done"); progress(100);
