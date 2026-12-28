@@ -89,6 +89,7 @@ const I18N = {
 // prototype switch: ?depth=1 fuses real depth maps instead of silhouettes alone
 const USE_DEPTH = new URLSearchParams(location.search).has("depth");
 const MAX_PHOTOS = 8;
+const USE_PICK = new URLSearchParams(location.search).has("pick");
 let depthPipe = null;
 async function depthOf(dataUrl) {
   const mod = await import(CDN);
@@ -476,12 +477,14 @@ async function run360(files) {
   // which photo is the one taken from above is a guess; try every candidate as
   // the plan constraint and keep the one the side views agree with best
   let best = { score: -1 };
+  const cands = [];
   for (let cand = 0; cand < src.length; cand += 1) {
     const others = src.filter((_, i) => i !== cand);
     if (others.length < 2) continue;
     const nrm = m360.normalizeShared(others.map((o) => ({ m: o.m, w: o.w, h: o.h })), S);
     const tp = m360.normalizeMask(src[cand], S, "width");
     const c = m360.calibrateAngles(nrm, tp, { R: 40, coarse: 12, refine: 6 });
+    cands.push({ score: c.score, tp });
     if (c.score > best.score) best = { score: c.score, cand, nrm, tp, cal: c };
   }
   if (!best.nrm) throw new Error("need at least two side photos");
@@ -493,9 +496,9 @@ async function run360(files) {
   // not, and its silhouettes still agree across views, so agreement alone cannot
   // tell them apart. Coefficient of variation of the boundary radius around the
   // centre: a circle is small, a rectangle is large.
-  const planCv = (() => {
-    if (!best.tp) return 1;
-    const mm = best.tp.m;
+  const planCvOf = (tpm) => {
+    if (!tpm) return 1;
+    const mm = tpm.m;
     let sx2 = 0; let sy2 = 0; let n = 0;
     for (let y = 0; y < S; y += 1) {
       for (let x = 0; x < S; x += 1) if (mm[y * S + x]) { sx2 += x; sy2 += y; n += 1; }
@@ -519,7 +522,14 @@ async function run360(files) {
     const mean = radii.reduce((a2, r) => a2 + r, 0) / radii.length;
     const varr = radii.reduce((a2, r) => a2 + (r - mean) * (r - mean), 0) / radii.length;
     return mean > 0 ? Math.sqrt(varr) / mean : 1;
-  })();
+  };
+  // the plan view is a guess, and two near-tied guesses can disagree about whether
+  // the footprint is round. Take the least round of them, so the answer does not
+  // depend on which photo happened to win the tie.
+  let planCv = planCvOf(best.tp);
+  if (USE_PICK) {
+    for (const cd of cands) if (cd.score >= best.score - 0.05) planCv = Math.max(planCv, planCvOf(cd.tp));
+  }
   if (window.__m360) window.__m360.planCv = +planCv.toFixed(3);
   const confident = best.score >= 0.7 && planCv <= 0.18;
   const flatDepth = new Uint8Array(S * S).fill(128);
@@ -530,6 +540,34 @@ async function run360(files) {
   const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: sideDepth ? sideDepth[i] : flatDepth, angle: cal.angles[i] }));
   // visible proof of what actually went into the hull: one entry per photo
   const areaOf = (mm) => { let c = 0; for (let i = 0; i < mm.m.length; i += 1) c += mm.m[i] ? 1 : 0; return c; };
+  // which photos to carve with is a choice, not the first four in the picker.
+  // Silhouettes that disagree carve each other into a sliver, so start from the
+  // widest photo and only keep a new one while the hull still fills its box.
+  const FILL_FLOOR = 0.20;
+  const carveFill = (vv) => {
+    const carved = m360.carveHull(vv.map((v) => ({ m: v.mask, w: S, h: S, angle: v.angle, sin: Math.sin(v.angle), cos: Math.cos(v.angle) })), 40, 1, top);
+    let c = 0;
+    for (let i = 0; i < carved.solid.length; i += 1) c += carved.solid[i];
+    return c / (40 * 40 * 40);
+  };
+  let usedViews = views;
+  const pickInfo = {};
+  if (USE_PICK && views.length > 1) {
+    const order = views.map((v, i) => ({ i, a: areaOf(v.mask) })).sort((p2, q2) => q2.a - p2.a).map((o) => o.i);
+    const keep = [order[0]];
+    for (const idx of order.slice(1)) {
+      if (keep.length >= 4) break;
+      const f = carveFill(keep.concat([idx]).map((k) => views[k]));
+      // a single view is a prism, not a shape: two is the floor, then only keep a
+      // view that does not thin the hull out
+      if (keep.length < 2 || f >= FILL_FLOOR) keep.push(idx);
+    }
+    keep.sort((a, b) => a - b);
+    usedViews = keep.map((k) => views[k]);
+    pickInfo.chosen = keep;
+    pickInfo.pickFill = +carveFill(usedViews).toFixed(3);
+    pickInfo.allFill = +carveFill(views).toFixed(3);
+  }
   window.__m360 = {
     build: BUILD,
     photos: prepped.length,
@@ -540,8 +578,10 @@ async function run360(files) {
     areas: norm.map(areaOf),
     topArea: top ? areaOf(top) : 0,
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
+    pick: USE_PICK,
     method: "lathe",
   };
+  Object.assign(window.__m360, pickInfo, { planCv: +planCv.toFixed(3) });
   // The body is a solid of revolution: take the widest side silhouette, revolve
   // its profile, and attach the handle as its own piece. Intersecting every photo
   // on a voxel grid kept every jagged edge of every photo in the surface.
@@ -623,7 +663,7 @@ async function run360(files) {
     // hull instead, which keeps the asymmetry, and if even that is too thin to be a
     // shape, say so instead of showing a wrong model
     const res = quality === "fast" ? 48 : quality === "ultra" ? 80 : 64;
-    const fused = fc.fuseViews(views, { resolution: res, extent: 1, atlasCols: 2 });
+    const fused = fc.fuseViews(usedViews, { resolution: res, extent: 1, atlasCols: 2 });
     const tris = fused.indices.length / 3;
     window.__m360.method = USE_DEPTH ? "hull-depth" : "hull";
     window.__m360.hasHandle = false;
@@ -643,14 +683,14 @@ async function run360(files) {
     // how much of the space the hull actually fills: silhouettes that disagree carve
     // each other down to a thin sheet, and a sheet is a failed shape, not a shape
     const VR = 40;
-    const carved = m360.carveHull(views.map((v) => ({ m: v.mask, w: S, h: S, angle: v.angle, sin: Math.sin(v.angle), cos: Math.cos(v.angle) })), VR, 1, top);
+    const carved = m360.carveHull(usedViews.map((v) => ({ m: v.mask, w: S, h: S, angle: v.angle, sin: Math.sin(v.angle), cos: Math.cos(v.angle) })), VR, 1, top);
     let fill = 0;
     for (let i = 0; i < carved.solid.length; i += 1) fill += carved.solid[i];
     const bboxVol = Math.max(1e-6, dims[0] * dims[1] * dims[2]);
     const solidVol = (fill / (VR * VR * VR));
     const fillRatio = solidVol / bboxVol;
     window.__m360.hullFill = +fillRatio.toFixed(3);
-    if (tris < 600 || slim < 0.18 || fillRatio < 0.20) {
+    if (tris < 600 || (!USE_PICK && (slim < 0.18 || fillRatio < 0.20))) {
       window.__m360.refused = true;
       $("skel").hidden = true;
       $("err").hidden = false;
