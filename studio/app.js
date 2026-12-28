@@ -369,6 +369,8 @@ async function run(file) {
 /* ---------- multi-photo 360: silhouettes -> calibrated visual hull + torus handle ---------- */
 async function run360(files) {
   const cfg = MODES[quality];
+  const BUILD = (import.meta.url.match(/[?&]v=([^&]+)/) || [])[1] || "0";
+  window.__m360 = { build: BUILD, started: true };
   const started = performance.now();
   $("err").hidden = true;
   $("skel").hidden = false;
@@ -398,7 +400,6 @@ async function run360(files) {
   setStage(2, "run");
   // the page is loaded as app.js?v=<build>; carry that build into the dynamic
   // imports, or the browser HTTP cache hands back the previous m360.js
-  const BUILD = (import.meta.url.match(/[?&]v=([^&]+)/) || [])[1] || "0";
   const m360 = await import("./m360.js?v=" + BUILD);
   const fc = await import("./fuse-core.js?v=" + BUILD);
   const S = 160;
@@ -423,6 +424,17 @@ async function run360(files) {
   const norm = m360.normalizeShared(sideSrc.map((s) => ({ m: s.m, w: s.w, h: s.h })), S);
   const top = topIdx >= 0 ? m360.normalizeMask(src[topIdx], S, "width") : null;
   const cal = m360.calibrateAngles(norm, top, { R: 40, coarse: 12, refine: 6 });
+  // visible proof of what actually went into the hull: one entry per photo
+  const areaOf = (mm) => { let c = 0; for (let i = 0; i < mm.m.length; i += 1) c += mm.m[i] ? 1 : 0; return c; };
+  window.__m360 = {
+    build: BUILD,
+    photos: prepped.length,
+    topIdx,
+    sideViews: norm.length,
+    areas: norm.map(areaOf),
+    topArea: top ? areaOf(top) : 0,
+    angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
+  };
   const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, angle: cal.angles[i] }));
   // the carve grid sets how smooth the body can ever be; a coarse grid reads as
   // stacked bands no smoothing can hide
@@ -450,6 +462,7 @@ async function run360(files) {
   hp.spanY = 0.5;
   let mesh = m360.appendGeometry(bodyMesh, m360.torusGeometry(hp));
   mesh = m360.upright(mesh);
+  window.__m360.tris = mesh.indices.length / 3;
   setStage(2, "done"); progress(72);
 
   setStage(3, "run");
