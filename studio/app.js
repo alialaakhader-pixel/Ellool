@@ -394,7 +394,10 @@ function cleanMask(mask, w, h, grow) {
     }
     cur = nxt;
   }
-  return cur;
+  // the mesh builder samples the mask as an 8-bit field, so 1 is not "inside"
+  const fin = new Uint8Array(n);
+  for (let i = 0; i < n; i += 1) fin[i] = cur[i] ? 255 : 0;
+  return fin;
 }
 
 async function run(file) {
