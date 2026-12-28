@@ -2,9 +2,11 @@
 // Rule: while the network is up, the network always wins. The cache is only an
 // offline fallback, so a published update can never be beaten by a stored copy.
 // Bump VERSION on every publish; activate deletes every other cache.
-const VERSION = "ellool3d-v7";
+const VERSION = "ellool3d-v8";
 const SHELL = `l3d-shell-${VERSION}`;
-const SHELL_FILES = ["./", "./index.html", "./app.js", "./mesh-core.js"];
+// the ?v= query is what actually reaches the network: without it the browser
+// HTTP cache hands back the previous app.js for up to ten minutes
+const SHELL_FILES = ["./", "./index.html", `./app.js?v=${VERSION}`, `./mesh-core.js?v=${VERSION}`, `./m360.js?v=${VERSION}`, `./fuse-core.js?v=${VERSION}`];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
