@@ -671,6 +671,16 @@ export function latheBody(mask, opts = {}) {
     for (let i = 1; i < rows.length - 1; i += 1) next[i] = (rows[i - 1].r + rows[i].r * 2 + rows[i + 1].r) / 4;
     rows.forEach((r, i) => { r.r = next[i]; });
   }
+  // a mug body is close to a straight cylinder: the photo's rim lip and foot would
+  // otherwise revolve into a collar and a base ring, which reads as a thermos
+  if (opts.straighten !== false) {
+    const mid = rows.slice(Math.floor(rows.length * 0.15), Math.ceil(rows.length * 0.85)).map((r) => r.r).sort((a, b) => a - b);
+    const median = mid.length ? mid[Math.floor(mid.length / 2)] : rows[0].r;
+    rows.forEach((r, i) => {
+      const t = i / Math.max(1, rows.length - 1);
+      r.r = median * (0.985 + 0.03 * t);
+    });
+  }
   const yOf = (row) => extent * 0.5 - ((row.y + 0.5 - top) / (bot - top + 1)) * extent;
   const positions = [], uvs = [], indices = [];
   const ringStart = [];
@@ -704,8 +714,35 @@ export function latheBody(mask, opts = {}) {
       else indices.push(centre, b, a);
     }
   };
-  cap(0, false);
-  cap(rows.length - 1, true);
+  cap(rows.length - 1, false);
+  // an opening instead of a lid: a rim ring, a short inner wall, and a floor a
+  // little below the rim, so the top reads as a cup you can pour into
+  const topY = yOf(rows[0]);
+  const rTop = rows[0].r;
+  const rimIn = rTop * 0.84;
+  const depth = Math.min(0.16, extent * 0.16);
+  const addRing = (y, r) => {
+    const start = positions.length / 3;
+    for (let j = 0; j <= segments; j += 1) {
+      const a2 = (j / segments) * Math.PI * 2;
+      positions.push(Math.cos(a2) * r, y, Math.sin(a2) * r);
+      uvs.push(j / segments, 0.5);
+    }
+    return start;
+  };
+  const rimB = addRing(topY - 0.006, rimIn);
+  const floor = addRing(topY - depth, rimIn * 0.96);
+  const outerTop = ringStart[0];
+  for (let j = 0; j < segments; j += 1) {
+    // rim annulus (faces up)
+    indices.push(outerTop + j, rimB + j, rimB + j + 1, outerTop + j, rimB + j + 1, outerTop + j + 1);
+    // inner wall (faces inward)
+    indices.push(rimB + j, floor + j, floor + j + 1, rimB + j, floor + j + 1, rimB + j + 1);
+  }
+  const fc = positions.length / 3;
+  positions.push(0, topY - depth, 0);
+  uvs.push(0.5, 0.5);
+  for (let j = 0; j < segments; j += 1) indices.push(fc, floor + j + 1, floor + j);
   // normals from face normals
   const normals = new Float32Array(positions.length);
   for (let i = 0; i < indices.length; i += 3) {
@@ -735,21 +772,29 @@ export function latheBody(mask, opts = {}) {
 // generic torus helper guesses its plane from a footprint and kept coming out
 // edge-on or sunk into the body.
 export function mugHandle(bodyRadius, opts = {}) {
-  const major = opts.major === undefined ? 0.14 : opts.major;
-  const tube = opts.tube === undefined ? 0.035 : opts.tube;
-  const seg = opts.seg || 48;
+  const rx = opts.rx === undefined ? 0.17 : opts.rx;
+  const ry = opts.ry === undefined ? 0.34 : opts.ry;
+  const tube = opts.tube === undefined ? 0.04 : opts.tube;
+  const seg = opts.seg || 56;
   const tubeSeg = opts.tubeSeg || 12;
-  const cx = bodyRadius + major * (opts.overlap === undefined ? 0.72 : opts.overlap);
-  const cy = opts.centerY === undefined ? 0.02 : opts.centerY;
+  // the ring's inner edge sits just inside the wall so both ends weld to the body
+  const cx = bodyRadius + rx - (opts.overlap === undefined ? 0.035 : opts.overlap);
+  const cy = opts.centerY === undefined ? 0 : opts.centerY;
   const positions = [], uvs = [], indices = [];
   for (let i = 0; i <= seg; i += 1) {
     const u = (i / seg) * Math.PI * 2;
     const cu = Math.cos(u), su = Math.sin(u);
+    // outward radial direction of the ellipse at this angle
+    const nx = cu / Math.max(rx, 1e-6), ny = su / Math.max(ry, 1e-6);
+    const nl = Math.hypot(nx, ny) || 1;
     for (let j = 0; j <= tubeSeg; j += 1) {
       const v = (j / tubeSeg) * Math.PI * 2;
       const cv = Math.cos(v), sv = Math.sin(v);
-      // radial direction inside the ring plane, and the ring's normal (Z)
-      positions.push(cx + (major + tube * cv) * cu, cy + (major + tube * cv) * su, tube * sv);
+      positions.push(
+        cx + rx * cu + tube * cv * (nx / nl),
+        cy + ry * su + tube * cv * (ny / nl),
+        tube * sv
+      );
       uvs.push(i / seg, j / tubeSeg);
     }
   }
@@ -765,10 +810,10 @@ export function mugHandle(bodyRadius, opts = {}) {
     const ia = indices[i] * 3, ib = indices[i + 1] * 3, ic = indices[i + 2] * 3;
     const e1x = positions[ib] - positions[ia], e1y = positions[ib + 1] - positions[ia + 1], e1z = positions[ib + 2] - positions[ia + 2];
     const e2x = positions[ic] - positions[ia], e2y = positions[ic + 1] - positions[ia + 1], e2z = positions[ic + 2] - positions[ia + 2];
-    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
-    normals[ia] += nx; normals[ia + 1] += ny; normals[ia + 2] += nz;
-    normals[ib] += nx; normals[ib + 1] += ny; normals[ib + 2] += nz;
-    normals[ic] += nx; normals[ic + 1] += ny; normals[ic + 2] += nz;
+    const nx2 = e1y * e2z - e1z * e2y, ny2 = e1z * e2x - e1x * e2z, nz2 = e1x * e2y - e1y * e2x;
+    normals[ia] += nx2; normals[ia + 1] += ny2; normals[ia + 2] += nz2;
+    normals[ib] += nx2; normals[ib + 1] += ny2; normals[ib + 2] += nz2;
+    normals[ic] += nx2; normals[ic + 1] += ny2; normals[ic + 2] += nz2;
   }
   for (let i = 0; i < normals.length; i += 3) {
     const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;

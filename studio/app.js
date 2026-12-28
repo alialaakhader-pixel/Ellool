@@ -454,7 +454,7 @@ async function run360(files) {
   const bodyR = bodyMesh.radius || 0.24;
   // the handle is its own piece: a vertical ring standing at the body's side,
   // overlapping the wall so the two read as one object
-  const handleMesh = m360.mugHandle(bodyR, { major: 0.14, tube: 0.034, overlap: 0.6 });
+  const handleMesh = m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 });
   let mesh = m360.appendGeometry(bodyMesh, handleMesh);
   mesh = m360.upright(mesh);
   window.__m360.tris = mesh.indices.length / 3;
