@@ -1383,9 +1383,11 @@ function cropFile(file, nx, ny, nw, nh, auto) {
       const c = document.createElement("canvas");
       c.width = Math.round(sw * k); c.height = Math.round(sh * k);
       c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      // lossless: a JPEG round-trip softens the object's edge and the mask then
+      // loses thin parts like a mug handle
       c.toBlob((b) => {
-        resolve(b ? new File([b], (file.name || "photo").replace(/\.[^.]+$/, "") + "-crop.jpg", { type: "image/jpeg" }) : file);
-      }, "image/jpeg", 0.92);
+        resolve(b ? new File([b], (file.name || "photo").replace(/\.[^.]+$/, "") + "-crop.png", { type: "image/png" }) : file);
+      }, "image/png");
     };
     img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
     img.src = url;
