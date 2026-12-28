@@ -864,7 +864,8 @@ async function run360(files) {
     const topRectFill = topBb ? topBb.n / (topBb.w * topBb.h) : 0;
     // the plan photo is often a perspective shot, not a true top view. A box also
     // shows itself in a side silhouette: it nearly fills its own box, a mug does not.
-    const frPick = usedViews.map((v, i) => ({ i, a: areaOf(v.mask) })).sort((p2, q2) => q2.a - p2.a)[0].i;
+    const maskArea = (m) => { let c = 0; for (let i = 0; i < m.length; i += 1) c += m[i] ? 1 : 0; return c; };
+    const frPick = usedViews.map((v, i) => ({ i, a: maskArea(v.mask) })).sort((p2, q2) => q2.a - p2.a)[0].i;
     const frBb0 = bboxOf({ m: usedViews[frPick].mask });
     const frFill = frBb0 ? frBb0.n / (frBb0.w * frBb0.h) : 0;
     const boxLike = planCv >= 0.25 && (topRectFill >= 0.85 || frFill >= 0.88);
