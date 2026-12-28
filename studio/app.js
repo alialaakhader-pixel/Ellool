@@ -654,17 +654,19 @@ function personGeometry(m, rows) {
   const shoulderY = 0.82 * H; const hipY = 0.50 * H; const waistY = 0.60 * H;
   const chestY = 0.72 * H; const neckY = 0.855 * H; const chinY = 0.875 * H;
   // torso
+  // a body has depth: keep the front-to-back radius a real fraction of the width,
+  // or the side view comes out as a plank
   loft([
-    { y: hipY * 0.96, rx: m.hipW * 0.5, rz: m.hipW * 0.31 },
-    { y: waistY, rx: m.waistW * 0.5, rz: m.waistW * 0.31 },
-    { y: chestY, rx: m.chestW * 0.5, rz: m.chestW * 0.29 },
-    { y: shoulderY, rx: m.shoulderW * 0.5, rz: m.shoulderW * 0.24 },
-    { y: shoulderY + 0.025 * H, rx: m.shoulderW * 0.34, rz: m.shoulderW * 0.18 },
+    { y: hipY * 0.96, rx: m.hipW * 0.5, rz: Math.max(0.055 * H, m.hipW * 0.34) },
+    { y: waistY, rx: m.waistW * 0.5, rz: Math.max(0.05 * H, m.waistW * 0.36) },
+    { y: chestY, rx: m.chestW * 0.5, rz: Math.max(0.055 * H, m.chestW * 0.40) },
+    { y: shoulderY, rx: m.shoulderW * 0.5, rz: Math.max(0.052 * H, m.shoulderW * 0.38) },
+    { y: shoulderY + 0.025 * H, rx: m.shoulderW * 0.34, rz: Math.max(0.04 * H, m.shoulderW * 0.26) },
   ], 16, rows.shirt, true, true);
   // pelvis
   loft([
-    { y: hipY * 0.90, rx: m.hipW * 0.47, rz: m.hipW * 0.29 },
-    { y: hipY * 1.04, rx: m.hipW * 0.50, rz: m.hipW * 0.31 },
+    { y: hipY * 0.90, rx: m.hipW * 0.47, rz: Math.max(0.05 * H, m.hipW * 0.33) },
+    { y: hipY * 1.04, rx: m.hipW * 0.50, rz: Math.max(0.055 * H, m.hipW * 0.34) },
   ], 16, rows.trousers, true, true);
   // neck
   limb([0, shoulderY - 0.01 * H, 0], [0, chinY, 0], 0.032 * H, 0.028 * H, 10, rows.skin);
