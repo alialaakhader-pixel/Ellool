@@ -1322,7 +1322,8 @@ function openCrop(files, done) {
     const skip = btn(t.cropSkip, false);
     const ok = btn(t.cropDone, true);
     row.append(auto, skip, ok);
-    auto.click(); // start tight on the object; the user can widen it
+    // start on the whole photo: the auto frame is one tap away, but a white object
+    // on a white background can lose a thin part of itself to it
     wrap.append(title, hint, cv, row);
     document.body.appendChild(wrap);
 
