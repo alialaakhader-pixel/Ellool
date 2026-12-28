@@ -435,7 +435,8 @@ async function run360(files) {
     topArea: top ? areaOf(top) : 0,
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
   };
-  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, angle: cal.angles[i] }));
+  const flatDepth = new Uint8Array(S * S).fill(128);
+  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: flatDepth, angle: cal.angles[i] }));
   // the carve grid sets how smooth the body can ever be; a coarse grid reads as
   // stacked bands no smoothing can hide
   const R = quality === "realistic" ? 128 : quality === "fast" ? 64 : 80;

@@ -22,6 +22,9 @@ function fuseViews(views, opts) {
   // carving eats the object. Depth Anything gives no metric, so each view is scaled to
   // its own silhouette width: an object is roughly as deep as it is wide.
   const prep = views.map((v) => {
+    // a view may come without a depth map (the silhouette-carved 360 path has no
+    // depth at all); a flat mid-grey depth keeps the maths valid
+    if (!v.depth) v = { ...v, depth: new Uint8Array(v.w * v.h).fill(128) };
     let lo = 255;
     let hi = 0;
     let minX = v.w;
