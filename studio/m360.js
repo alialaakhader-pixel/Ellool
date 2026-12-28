@@ -184,7 +184,7 @@ export function normalizeShared(masks, S, opts = {}) {
         m[y * S + x] = src.m[sy * src.w + sx];
       }
     }
-    out.push({ m, w: S, h: S, scale });
+    out.push({ m, w: S, h: S, scale, cx: st.cx, maxy: st.maxy });
   }
   return out;
 }

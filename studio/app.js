@@ -776,18 +776,52 @@ async function run360(files) {
   setStage(2, "done"); progress(72);
 
   setStage(3, "run");
+  // the model used to come out flat grey. Each view already has uv coordinates
+  // pointing at its own cell of a 2-column atlas, so the photo goes into that cell
+  // at the same scale and offset the mask was normalised with; the uv then lands on
+  // the real pixels. Anything missing keeps the neutral grey.
+  const isHull = window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
+  const cell = quality === "fast" ? 256 : quality === "ultra" ? 512 : 384;
+  const cols = isHull ? 2 : 1;
+  const cellsN = isHull ? usedViews.length : 1;
+  const rows = Math.max(1, Math.ceil(cellsN / cols));
   const atlas = document.createElement("canvas");
-  const cols = 2;
-  const rows = Math.ceil(prepped.length / cols);
-  const cw = Math.max(...prepped.map((p) => p.w));
-  const ch = Math.max(...prepped.map((p) => p.h));
-  atlas.width = cw * cols;
-  atlas.height = ch * rows;
+  atlas.width = cell * cols;
+  atlas.height = cell * rows;
   const ag = atlas.getContext("2d");
-  ag.fillStyle = "#808080";
-  ag.fillRect(0, 0, atlas.width, atlas.height);
   ag.fillStyle = "#c8cbd0";
   ag.fillRect(0, 0, atlas.width, atlas.height);
+  let textured = 0;
+  try {
+    for (let k = 0; k < cellsN; k += 1) {
+      const vi = isHull ? k : profIdx;
+      const ph = src[sideIdx[vi]];
+      const st = norm[vi];
+      if (!ph || !ph.canvas || !st || !st.cx) continue;
+      const a = (cell * st.scale) / S;
+      const col = k % cols;
+      const row = Math.floor(k / cols);
+      ag.setTransform(a, 0, 0, a, col * cell + cell * (0.5 - (st.cx * st.scale) / S), row * cell + cell * ((S - 1) / S - (st.maxy * st.scale) / S));
+      ag.drawImage(ph.canvas, 0, 0);
+      textured += 1;
+    }
+    ag.setTransform(1, 0, 0, 1, 0, 0);
+  } catch (e) {
+    ag.setTransform(1, 0, 0, 1, 0, 0);
+    ag.fillStyle = "#c8cbd0";
+    ag.fillRect(0, 0, atlas.width, atlas.height);
+    textured = 0;
+  }
+  if (window.__m360) window.__m360.textured = textured;
+  if (!isHull && mesh.uvs) {
+    // the lathe runs u around the circumference and v down the profile, the atlas
+    // cell holds the photo; keep the body on the object and flip v for the texture
+    const U = mesh.uvs;
+    for (let i = 0; i < U.length; i += 2) {
+      U[i] = 0.14 + 0.72 * U[i];
+      U[i + 1] = 1 - U[i + 1];
+    }
+  }
   const tex = await textureBlob(atlas, cfg.tex || 1024);
   const texBytes = new Uint8Array(await tex.arrayBuffer());
   setStage(3, "done"); progress(84);
