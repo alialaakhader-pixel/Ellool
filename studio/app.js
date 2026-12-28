@@ -480,13 +480,17 @@ function buildCylinderTex(views, srcs, sideIdx, norm, S, W, mapIdx) {
     let dat = null;
     try { dat = p.canvas.getContext("2d").getImageData(0, 0, p.canvas.width, p.canvas.height).data; } catch (e) { dat = null; }
     if (!dat) continue;
-    const lo = new Int32Array(S); const hi = new Int32Array(S);
-    for (let y = 0; y < S; y += 1) {
+    // row spans in the photo's own pixels: sampling them through the coarse
+    // normalized mask turned the barrel into a mosaic
+    const hgt = p.h;
+    const wid = p.w;
+    const lo = new Int32Array(hgt); const hi = new Int32Array(hgt);
+    for (let y = 0; y < hgt; y += 1) {
       let a = -1; let b = -1;
-      for (let x = 0; x < S; x += 1) if (views[i].mask[y * S + x]) { if (a < 0) a = x; b = x; }
+      for (let x = 0; x < wid; x += 1) if (p.m[y * wid + x]) { if (a < 0) a = x; b = x; }
       lo[y] = a; hi[y] = b;
     }
-    ph.push({ canvas: p.canvas, dat, lo, hi, angle: views[i].angle || 0, st });
+    ph.push({ canvas: p.canvas, dat, lo, hi, w: wid, h: hgt, angle: views[i].angle || 0, st });
   }
   if (!ph.length) return null;
   const TAU = Math.PI * 2;
@@ -508,13 +512,13 @@ function buildCylinderTex(views, srcs, sideIdx, norm, S, W, mapIdx) {
         if (Math.abs(d) >= Math.PI / 2) continue;
         const w = Math.cos(d) * Math.cos(d);
         if (w > bestW) { bestW = w; bestI = i; }
-        const lo = q.lo[ny]; const hi = q.hi[ny];
+        const py = Math.round(q.st.maxy - (S - 1 - ny) / q.st.scale);
+        if (py < 0 || py >= q.h) continue;
+        const lo = q.lo[py]; const hi = q.hi[py];
         if (lo < 0) continue;
         const mid = (lo + hi) / 2; const half = Math.max(1, (hi - lo) / 2);
-        const nx = mid + Math.sin(d) * half;
-        const px = Math.round(q.st.cx + (nx - S / 2) / q.st.scale);
-        const py = Math.round(q.st.maxy - (S - 1 - ny) / q.st.scale);
-        if (px < 0 || py < 0 || px >= q.canvas.width || py >= q.canvas.height) continue;
+        const px = Math.round(mid + Math.sin(d) * half);
+        if (px < 0 || px >= q.w) continue;
         const k = (py * q.canvas.width + px) * 4;
         if (q.dat[k + 3] < 8) continue;
         r += q.dat[k] * w; g2 += q.dat[k + 1] * w; b2 += q.dat[k + 2] * w; a2 += q.dat[k + 3] * w;
@@ -525,12 +529,14 @@ function buildCylinderTex(views, srcs, sideIdx, norm, S, W, mapIdx) {
         out[o] = r / wsum; out[o + 1] = g2 / wsum; out[o + 2] = b2 / wsum; out[o + 3] = 255;
       } else if (bestI >= 0) {
         const q = ph[bestI];
-        const lo = q.lo[ny]; const hi = q.hi[ny];
+        const py2 = Math.round(q.st.maxy - (S - 1 - ny) / q.st.scale);
+        const lo = (py2 >= 0 && py2 < q.h) ? q.lo[py2] : -1;
+        const hi = (py2 >= 0 && py2 < q.h) ? q.hi[py2] : -1;
         if (lo >= 0) {
           const mid = (lo + hi) / 2;
-          const px = Math.round(q.st.cx + (mid - S / 2) / q.st.scale);
-          const py = Math.round(q.st.maxy - (S - 1 - ny) / q.st.scale);
-          if (px >= 0 && py >= 0 && px < q.canvas.width && py < q.canvas.height) {
+          const px = Math.round(mid);
+          const py = py2;
+          if (px >= 0 && py >= 0 && px < q.w && py < q.h) {
             const k = (py * q.canvas.width + px) * 4;
             out[o] = q.dat[k]; out[o + 1] = q.dat[k + 1]; out[o + 2] = q.dat[k + 2]; out[o + 3] = 255;
           }
