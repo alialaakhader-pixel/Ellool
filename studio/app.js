@@ -448,7 +448,7 @@ async function run360(files) {
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
     segments: quality === "fast" ? 48 : quality === "realistic" ? 96 : 72,
-    profileSmooth: 3,
+    profileSmooth: 7,
   });
   if (!bodyMesh.indices.length) throw new Error("profile too thin to revolve");
   const bodyR = bodyMesh.radius || 0.24;
