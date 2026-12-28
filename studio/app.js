@@ -552,20 +552,46 @@ async function run360(files) {
   };
   let usedViews = views;
   const pickInfo = {};
-  if (USE_PICK && views.length > 1) {
+  if (USE_PICK) {
     const rawArea = (m) => { let c = 0; for (let i = 0; i < m.length; i += 1) c += m[i] ? 1 : 0; return c; };
-    const order = views.map((v, i) => ({ i, a: rawArea(v.mask) })).sort((p2, q2) => q2.a - p2.a).map((o) => o.i);
-    const keep = [order[0]];
-    for (const idx of order.slice(1)) {
-      if (keep.length >= 4) break;
-      const f = carveFill(keep.concat([idx]).map((k) => views[k]));
-      // a single view is a prism, not a shape: two is the floor, then only keep a
-      // view that does not thin the hull out
-      if (keep.length < 2 || f >= FILL_FLOOR) keep.push(idx);
+    if (views.length > 3) {
+      // the widest five are the only candidates: a narrow silhouette carries the
+      // least information, and every extra view costs a carve
+      const pool = views.map((v, i) => ({ i, a: rawArea(v.mask) })).sort((p2, q2) => q2.a - p2.a).slice(0, 5).map((o) => o.i);
+      const combos = [];
+      const rec = (start, acc) => {
+        if (acc.length === 3 || acc.length === 4) { combos.push(acc.slice()); return; }
+        for (let k = start; k < pool.length; k += 1) { acc.push(pool[k]); rec(k + 1, acc); acc.pop(); }
+      };
+      rec(0, []);
+      let bestSet = null; let bestFill = -1;
+      for (const cmb of combos) {
+        const f = carveFill(cmb.map((k) => views[k]));
+        if (f > bestFill) { bestFill = f; bestSet = cmb; }
+      }
+      pickInfo.bestFill = +bestFill.toFixed(3);
+      if (bestSet && bestFill >= FILL_FLOOR) {
+        pickInfo.chosen = bestSet.slice().sort((a, b) => a - b);
+        pickInfo.weak = false;
+      } else {
+        // no three photos agree: the best pair is the least wrong shape there is,
+        // and it is a prism, so it gets the stronger warning
+        let pair = null; let pf = -1;
+        for (let i = 0; i < pool.length; i += 1) {
+          for (let j = i + 1; j < pool.length; j += 1) {
+            const f = carveFill([views[pool[i]], views[pool[j]]]);
+            if (f > pf) { pf = f; pair = [pool[i], pool[j]]; }
+          }
+        }
+        pickInfo.chosen = pair ? pair.sort((a, b) => a - b) : [0, 1];
+        pickInfo.weak = true;
+        pickInfo.pairFill = +pf.toFixed(3);
+      }
+    } else {
+      pickInfo.chosen = views.map((_, i) => i);
+      pickInfo.weak = views.length < 3;
     }
-    keep.sort((a, b) => a - b);
-    usedViews = keep.map((k) => views[k]);
-    pickInfo.chosen = keep;
+    usedViews = pickInfo.chosen.map((k) => views[k]);
     pickInfo.pickFill = +carveFill(usedViews).toFixed(3);
     pickInfo.allFill = +carveFill(views).toFixed(3);
   }
@@ -701,7 +727,27 @@ async function run360(files) {
       clearModel();
       return;
     }
-    mesh = { positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices };
+    if (USE_PICK) {
+      // the carve is a block of voxel steps: at an angle it reads as stripes. Taubin
+      // smoothing keeps the volume and takes the steps out; the normals have to be
+      // re-derived because the vertices moved.
+      const sm = m360.smoothMesh({ positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices }, { rounds: 10 });
+      const P2 = sm.positions; const N2 = new Float32Array(P2.length); const I2 = sm.indices;
+      for (let t = 0; t < I2.length; t += 3) {
+        const ia = I2[t] * 3; const ib = I2[t + 1] * 3; const ic = I2[t + 2] * 3;
+        const e1x = P2[ib] - P2[ia]; const e1y = P2[ib + 1] - P2[ia + 1]; const e1z = P2[ib + 2] - P2[ia + 2];
+        const e2x = P2[ic] - P2[ia]; const e2y = P2[ic + 1] - P2[ia + 1]; const e2z = P2[ic + 2] - P2[ia + 2];
+        const nx = e1y * e2z - e1z * e2y; const ny = e1z * e2x - e1x * e2z; const nz = e1x * e2y - e1y * e2x;
+        for (const ii of [ia, ib, ic]) { N2[ii] += nx; N2[ii + 1] += ny; N2[ii + 2] += nz; }
+      }
+      for (let i = 0; i < N2.length; i += 3) {
+        const l = Math.hypot(N2[i], N2[i + 1], N2[i + 2]) || 1;
+        N2[i] /= l; N2[i + 1] /= l; N2[i + 2] /= l;
+      }
+      mesh = { positions: P2, normals: N2, uvs: sm.uvs, indices: I2 };
+    } else {
+      mesh = { positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices };
+    }
   } else {
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
@@ -761,7 +807,7 @@ async function run360(files) {
   // the cross-view agreement is the only confidence signal there is: below it the
   // silhouette does not describe this object, so the shape is dimmed behind a plain
   // warning instead of being presented as a trustworthy result
-  showShapeWarning(confident ? null : (window.__m360 && window.__m360.method === "hull" ? "hull" : "shape"));
+  showShapeWarning(confident ? null : (window.__m360 && window.__m360.method === "hull" ? (window.__m360.weak ? "hull2" : "hull") : "shape"));
   await showModel(url, glb, stats);
   await setModel(mesh, atlas, stats, glb);
   setStage(5, "done"); progress(100);
@@ -785,6 +831,13 @@ function showShapeWarning(kind) {
     el.style.cssText = "margin:0 0 10px;padding:10px 14px;border-radius:12px;border:1px solid #f0b429;background:#3a2c08;color:#ffe6a8;font:600 14px/1.7 system-ui,sans-serif";
     const host = box && box.parentElement ? box.parentElement : document.body;
     host.insertBefore(el, box);
+  }
+  if (kind === "hull2") {
+    el.textContent = lang === "en"
+      ? "Very rough estimate: your photos disagree enough that only two could be used, so this shape is a rough approximation. Clearer photos, or one photo, will give a better result."
+      : "تقدير خشن جدًا: صورك مش متوافقة كفاية، فاستخدمت صورتين بس، والشكل ده تقريب تقريبي. صور أوضح أو صورة واحدة هتديك نتيجة أحسن.";
+    if (box) box.style.filter = "";
+    return;
   }
   if (kind === "hull") {
     // a hull is shown on purpose: it keeps the object's own asymmetry, so it is an
