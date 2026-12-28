@@ -842,6 +842,16 @@ async function run360(files) {
         const l = Math.hypot(N2[i], N2[i + 1], N2[i + 2]) || 1;
         N2[i] /= l; N2[i + 1] /= l; N2[i + 2] /= l;
       }
+      // the carve emits faces with mixed winding, so half the normals pointed into
+      // the solid and shaded black. Point every normal away from the centre.
+      let cx2 = 0; let cy2 = 0; let cz2 = 0;
+      const vn = P2.length / 3;
+      for (let i = 0; i < P2.length; i += 3) { cx2 += P2[i]; cy2 += P2[i + 1]; cz2 += P2[i + 2]; }
+      cx2 /= vn; cy2 /= vn; cz2 /= vn;
+      for (let i = 0; i < N2.length; i += 3) {
+        const dx = P2[i] - cx2; const dy = P2[i + 1] - cy2; const dz = P2[i + 2] - cz2;
+        if (N2[i] * dx + N2[i + 1] * dy + N2[i + 2] * dz < 0) { N2[i] = -N2[i]; N2[i + 1] = -N2[i + 1]; N2[i + 2] = -N2[i + 2]; }
+      }
       mesh = { positions: P2, normals: N2, uvs: sm.uvs, indices: I2 };
     } else {
       mesh = { positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices };
