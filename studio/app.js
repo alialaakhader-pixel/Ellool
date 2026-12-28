@@ -472,10 +472,36 @@ async function run360(files) {
   const areaOfMask0 = (mm) => { let c = 0; for (let i = 0; i < mm.length; i += 1) c += mm[i] ? 1 : 0; return c; };
   const bodyArea0 = areaOfMask0(profMask);
   const handleArea0 = profSplit.handle ? areaOfMask0(profSplit.handle) : 0;
-  const hasHandle0 = handleArea0 > bodyArea0 * 0.045;
+  // a handle-shaped blob is not enough on its own: the body wall has to be near
+  // cylindrical too, or a chair with arms becomes a mug. Measure the middle band
+  // of the profile (skip the rim and the foot) and require it to be close to a
+  // straight wall; otherwise leave the shape as it is, rough is better than wrong
+  const midSpread = (() => {
+    const mm = profMask;
+    let y0 = -1; let y1 = -1;
+    for (let y = 0; y < S; y += 1) {
+      let any = false;
+      for (let x = 0; x < S; x += 1) if (mm[y * S + x]) { any = true; break; }
+      if (any) { if (y0 < 0) y0 = y; y1 = y; }
+    }
+    if (y0 < 0 || y1 - y0 < 8) return 1;
+    const a = Math.round(y0 + (y1 - y0) * 0.2);
+    const b = Math.round(y0 + (y1 - y0) * 0.8);
+    const rs = [];
+    for (let y = a; y <= b; y += 1) {
+      let lo = -1; let hi = -1;
+      for (let x = 0; x < S; x += 1) if (mm[y * S + x]) { if (lo < 0) lo = x; hi = x; }
+      if (hi > lo) rs.push((hi - lo) / 2);
+    }
+    if (rs.length < 4) return 1;
+    const mean = rs.reduce((s2, r) => s2 + r, 0) / rs.length;
+    return mean > 0 ? (Math.max(...rs) - Math.min(...rs)) / mean : 1;
+  })();
+  const CYL_MAX = 0.12;
+  const hasHandle0 = handleArea0 > bodyArea0 * 0.045 && midSpread <= CYL_MAX;
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
-    segments: quality === "fast" ? 48 : quality === "realistic" ? 96 : 72,
+    segments: quality === "fast" ? 48 : quality === "ultra" ? 96 : 72,
     profileSmooth: 7,
     hardStraighten: hasHandle0,
   });
@@ -490,6 +516,8 @@ async function run360(files) {
   const hasHandle = hasHandle0;
   window.__m360.hasHandle = hasHandle;
   window.__m360.handleRatio = +(handleArea / Math.max(1, bodyArea)).toFixed(3);
+  window.__m360.midSpread = +midSpread.toFixed(3);
+  window.__m360.cylMax = CYL_MAX;
   const handleMesh = hasHandle ? m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
   let mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   mesh = m360.upright(mesh);
