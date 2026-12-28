@@ -434,8 +434,6 @@ async function run360(files) {
     topArea: top ? areaOf(top) : 0,
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
     method: "lathe",
-    profileSpread: +profSpread.toFixed(3),
-    profileIdx: profIdx,
   };
   // The body is a solid of revolution: take the widest side silhouette, revolve
   // its profile, and attach the handle as its own piece. Intersecting every photo
@@ -466,6 +464,7 @@ async function run360(files) {
     if (sp < profSpread) { profSpread = sp; profIdx = i; }
   });
   const profSplit = m360.splitHandle({ m: norm[profIdx].m, w: S, h: S }) || {};
+  if (window.__m360) { window.__m360.profileSpread = +profSpread.toFixed(3); window.__m360.profileIdx = profIdx; }
   const profMask = profSplit.body || norm[profIdx].m;
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
