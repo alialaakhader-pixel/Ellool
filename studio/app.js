@@ -36,6 +36,9 @@ const I18N = {
     errImage: "الملف ده مش صورة مقروءة. جرّب JPG أو PNG.",
     errHeic: "صور HEIC (آيفون) مش بتتفتح على المتصفح ده. حوّلها لـ JPG من الإعدادات ← الكاميرا ← التنسيقات.",
     errGeneric: "حصلت مشكلة. جرّب تاني — لو فضلت، جرّب صورة أصغر.",
+    notSimple: "الشكل ده مش بسيط (مش كوباية ولا فازة ولا برطمان)، فمش هعرض لك مجسم غلط. جرّب تقص الصورة على الجسم بس، أو استخدم صورة واحدة.",
+    retry: "جرّب تاني",
+    netHint: "لو الخطأ ده من تحميل الموديل، جرّب وضع الصور المتعددة — مش محتاج موديل.",
     done: "خلص", tris: "مثلث", size: "حجم", time: "وقت", quality: "جودة",
     fs: "شاشة كاملة", fsExit: "خروج", opt: "ظبّط جهازي",
     optFast: "جهازك على قدّه — اخترت «سريع» عشان يخلص بسرعة.",
@@ -69,6 +72,9 @@ const I18N = {
     errImage: "That file is not a readable image. Try JPG or PNG.",
     errHeic: "HEIC photos (iPhone) do not open in this browser. Switch the camera format to JPG, or convert the photo first.",
     errGeneric: "Something went wrong. Try again — a smaller photo usually helps.",
+    notSimple: "This object is not a simple round one (not a mug, a vase or a jar), so it will not show a wrong model. Crop to the object, or use a single photo.",
+    retry: "Try again",
+    netHint: "If that error came from loading the model, try multi-photo mode — it needs no model.",
     done: "done", tris: "tris", size: "size", time: "time", quality: "quality",
     fs: "Fullscreen", fsExit: "Exit", opt: "Optimise for my device",
     optFast: "Modest device — picked Fast to keep it quick.",
@@ -133,6 +139,17 @@ function setStage(i, state) {
   if (el) el.dataset.s = state;
 }
 function resetStages() { stageState = new Array(6).fill(""); renderStages(); }
+// drop the previous result: an error must never sit under an older model
+function clearModel() {
+  if (viewer && viewer.root && viewer.scene) {
+    viewer.scene.remove(viewer.root);
+    viewer.root = null;
+  }
+  current = null;
+  $("empty").hidden = false;
+  $("empty").textContent = I18N[lang].notSimple;
+  $("dl").setAttribute("aria-disabled", "true");
+}
 function progress(p) { $("bar").style.width = Math.max(0, Math.min(100, p)) + "%"; }
 
 /* ---------- image prep ---------- */
@@ -366,9 +383,25 @@ async function run(file) {
     await saveHistory(glb, thumb(img.canvas), file.name || "model", mesh, img.canvas.toDataURL("image/png"), stats);
   } catch (e) {
     const t = I18N[lang];
-    $("err").textContent = /heic/i.test(String(e && e.message))
-      ? t.errHeic
-      : (/img|image|read/.test(String(e && e.message)) ? t.errImage : t.errGeneric);
+    const raw = String((e && e.message) || e || "");
+    const host = (raw.match(/https?:\/\/([^/\s"')]+)/) || [])[1] || "";
+    const status = (raw.match(/\b([45]\d\d)\b/) || [])[1] || "";
+    // never hide the real reason: the status and the host are what tells us whether
+    // the depth model could not be fetched or the page itself failed
+    let msg = /heic/i.test(raw) ? t.errHeic : (/img|image|read/.test(raw) ? t.errImage : t.errGeneric);
+    if (status || host) msg += " — " + [status ? ("HTTP " + status) : "", host].filter(Boolean).join(" · ");
+    if (status || host || /fetch|network|model|onnx|depth|load/i.test(raw)) msg += "\n" + t.netHint;
+    $("err").textContent = msg;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = t.retry;
+    retry.style.cssText = "margin:8px 0 0;padding:8px 14px;border-radius:10px;border:1px solid #7c8cff;background:#3b46c9;color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer";
+    retry.onclick = () => {
+      $("err").hidden = true;
+      $("err").textContent = "";
+      if (window.__lastFiles && window.__lastFiles.length) run(window.__lastFiles[0]);
+    };
+    $("err").appendChild(retry);
     $("err").hidden = false;
     resetStages();
     progress(0);
@@ -522,6 +555,30 @@ async function run360(files) {
   }
   const sideDominance = hl && hr ? Math.max(hl, hr) / Math.min(hl, hr) : (hl || hr ? 99 : 0);
   const hasHandle0 = handleArea0 > bodyArea0 * 0.045 && sideDominance >= 3;
+  let mesh;
+  if (!confident) {
+    // the silhouette does not agree across views, so this is not a simple solid of
+    // revolution. Revolving it anyway is what turned a chair into a vase: carve the
+    // hull instead, which keeps the asymmetry, and if even that is too thin to be a
+    // shape, say so instead of showing a wrong model
+    const res = quality === "fast" ? 48 : quality === "ultra" ? 80 : 64;
+    const fused = fc.fuseViews(views, { resolution: res, extent: 1, atlasCols: 2 });
+    const tris = fused.indices.length / 3;
+    window.__m360.method = "hull";
+    window.__m360.hasHandle = false;
+    window.__m360.hullTris = tris;
+    if (tris < 600) {
+      window.__m360.refused = true;
+      $("skel").hidden = true;
+      $("err").hidden = false;
+      $("err").textContent = I18N[lang].notSimple;
+      progress(0);
+      resetStages();
+      clearModel();
+      return;
+    }
+    mesh = { positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices };
+  } else {
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
     segments: quality === "fast" ? 48 : quality === "ultra" ? 96 : 72,
@@ -542,7 +599,8 @@ async function run360(files) {
   window.__m360.midSpread = +midSpread.toFixed(3);
   window.__m360.sideDominance = +sideDominance.toFixed(2);
   const handleMesh = hasHandle ? m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
-  let mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
+  mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
+  }
   mesh = m360.upright(mesh);
   window.__m360.tris = mesh.indices.length / 3;
   setStage(2, "done"); progress(72);
@@ -1403,6 +1461,7 @@ $("file").onchange = (e) => {
 function startPipeline(picked) {
   const list = picked;
   if (!list.length) return;
+  window.__lastFiles = list;
   // one photo: the single-image pipeline, untouched. Three or four: the 360 hull.
   if (list.length > 1) {
     run360(list).catch((e) => {
