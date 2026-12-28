@@ -458,6 +458,91 @@ function boxGeometry(W, H, D, rectF, rectSR, rectSL, rectT, rectB) {
   return { positions: new Float32Array(P), normals: new Float32Array(N), uvs: new Float32Array(U), indices: new Uint32Array(I), box: true };
 }
 
+/* ---------- round bodies: one texture around the whole barrel ---------- */
+// A single side photo wrapped over 360 degrees smears every print into streaks.
+// Each photo only really sees the half of the barrel facing it, with the surface
+// running as sin(angle) across its width. Bake a full strip: at every angle take
+// the photos that can see it, weight them by how square-on they are, and blend.
+function buildCylinderTex(views, srcs, sideIdx, norm, S, W, mapIdx) {
+  const H = W;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d");
+  const img = ctx.createImageData(W, H);
+  const out = img.data;
+  const ph = [];
+  for (let i = 0; i < views.length; i += 1) {
+    const ni = mapIdx ? mapIdx(i) : i;
+    const p = srcs[sideIdx[ni]];
+    if (!p || !p.canvas) continue;
+    const st = norm[ni];
+    if (!st || !st.cx || !st.scale) continue;
+    let dat = null;
+    try { dat = p.canvas.getContext("2d").getImageData(0, 0, p.canvas.width, p.canvas.height).data; } catch (e) { dat = null; }
+    if (!dat) continue;
+    const lo = new Int32Array(S); const hi = new Int32Array(S);
+    for (let y = 0; y < S; y += 1) {
+      let a = -1; let b = -1;
+      for (let x = 0; x < S; x += 1) if (views[i].mask[y * S + x]) { if (a < 0) a = x; b = x; }
+      lo[y] = a; hi[y] = b;
+    }
+    ph.push({ canvas: p.canvas, dat, lo, hi, angle: views[i].angle || 0, st });
+  }
+  if (!ph.length) return null;
+  const TAU = Math.PI * 2;
+  const wrap = (a) => {
+    let d = a % TAU;
+    if (d > Math.PI) d -= TAU;
+    if (d < -Math.PI) d += TAU;
+    return d;
+  };
+  for (let y = 0; y < H; y += 1) {
+    const ny = Math.round((y / (H - 1)) * (S - 1));
+    for (let x = 0; x < W; x += 1) {
+      const th = (x / W) * TAU;
+      let r = 0; let g2 = 0; let b2 = 0; let a2 = 0; let wsum = 0;
+      let bestW = -1; let bestI = -1;
+      for (let i = 0; i < ph.length; i += 1) {
+        const q = ph[i];
+        const d = wrap(th - q.angle);
+        if (Math.abs(d) >= Math.PI / 2) continue;
+        const w = Math.cos(d) * Math.cos(d);
+        if (w > bestW) { bestW = w; bestI = i; }
+        const lo = q.lo[ny]; const hi = q.hi[ny];
+        if (lo < 0) continue;
+        const mid = (lo + hi) / 2; const half = Math.max(1, (hi - lo) / 2);
+        const nx = mid + Math.sin(d) * half;
+        const px = Math.round(q.st.cx + (nx - S / 2) / q.st.scale);
+        const py = Math.round(q.st.maxy - (S - 1 - ny) / q.st.scale);
+        if (px < 0 || py < 0 || px >= q.canvas.width || py >= q.canvas.height) continue;
+        const k = (py * q.canvas.width + px) * 4;
+        if (q.dat[k + 3] < 8) continue;
+        r += q.dat[k] * w; g2 += q.dat[k + 1] * w; b2 += q.dat[k + 2] * w; a2 += q.dat[k + 3] * w;
+        wsum += w;
+      }
+      const o = (y * W + x) * 4;
+      if (wsum > 0) {
+        out[o] = r / wsum; out[o + 1] = g2 / wsum; out[o + 2] = b2 / wsum; out[o + 3] = 255;
+      } else if (bestI >= 0) {
+        const q = ph[bestI];
+        const lo = q.lo[ny]; const hi = q.hi[ny];
+        if (lo >= 0) {
+          const mid = (lo + hi) / 2;
+          const px = Math.round(q.st.cx + (mid - S / 2) / q.st.scale);
+          const py = Math.round(q.st.maxy - (S - 1 - ny) / q.st.scale);
+          if (px >= 0 && py >= 0 && px < q.canvas.width && py < q.canvas.height) {
+            const k = (py * q.canvas.width + px) * 4;
+            out[o] = q.dat[k]; out[o + 1] = q.dat[k + 1]; out[o + 2] = q.dat[k + 2]; out[o + 3] = 255;
+          }
+        }
+      }
+      void a2;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
 async function run(file) {
   if (running) return;
   running = true;
@@ -1131,6 +1216,17 @@ async function run360(files) {
   // the real pixels. Anything missing keeps the neutral grey.
   const isBox = !!(mesh && mesh.box);
   const isHull = !isBox && window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
+  let cylCanvas = null;
+  if (!isBox && !isHull && usedViews && usedViews.length > 1) {
+    try {
+      const mapIdx = (i) => (pickInfo.chosen && pickInfo.chosen[i] !== undefined ? pickInfo.chosen[i] : i);
+      cylCanvas = buildCylinderTex(usedViews, src, sideIdx, norm, S, quality === "fast" ? 320 : 448, mapIdx);
+      if (window.__m360) window.__m360.cyl = !!cylCanvas;
+    } catch (e) {
+      cylCanvas = null;
+      if (window.__m360) window.__m360.cylErr = String(e && e.message || e);
+    }
+  }
   const cell = quality === "fast" ? 256 : quality === "ultra" ? 512 : 384;
   const cols = isHull || isBox ? 2 : 1;
   const cellsN = isHull ? usedViews.length : (isBox ? 5 : 1);
@@ -1144,7 +1240,13 @@ async function run360(files) {
   let textured = 0;
   const toNorm = (u) => (pickInfo.chosen && pickInfo.chosen[u] !== undefined ? pickInfo.chosen[u] : u);
   try {
+    if (cylCanvas) {
+      ag.setTransform(1, 0, 0, 1, 0, 0);
+      ag.drawImage(cylCanvas, 0, 0, cell, cell);
+      textured += 1;
+    }
     for (let k = 0; k < cellsN; k += 1) {
+      if (cylCanvas) break;
       // every cell holds the same photo: the uv picks a cell per face, and two
       // photos that do not line up to the pixel band the surface light/dark
       // the box picks its own front and side views; map them back to the norm index
@@ -1249,7 +1351,15 @@ async function run360(files) {
     window.__m360.faceRect = [+(rF.u1 - rF.u0).toFixed(3), +(rF.v1 - rF.v0).toFixed(3)];
   }
   if (window.__m360) window.__m360.textured = textured;
-  if (!isHull && !isBox && mesh.uvs) {
+  if (cylCanvas && mesh.uvs) {
+    // the strip already carries the whole barrel: u is the angle, v the height
+    const U = mesh.uvs; const P = mesh.positions;
+    for (let i = 0, j = 0; i < U.length; i += 2, j += 3) {
+      const th = Math.atan2(P[j + 2], P[j]);
+      U[i] = th / (Math.PI * 2) + 0.5;
+      U[i + 1] = 1 - U[i + 1];
+    }
+  } else if (!isHull && !isBox && mesh.uvs) {
     // u used to be stretched across the whole photo, background included, which is
     // where the long streaks came from. Wrap it around the object instead: at each
     // height, the front of the body samples the middle of that row's silhouette and
