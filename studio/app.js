@@ -788,26 +788,57 @@ function personPalette(c) {
   });
   return cv;
 }
+// A standing person is tall, narrow, and splits into two legs near the bottom.
+// That split is what tells a person from a bottle, which is also tall and narrow.
+function looksLikePerson(p) {
+  if (!p || !p.m) return false;
+  const w = p.w; const h = p.h;
+  let x0 = w; let x1 = -1; let y0 = h; let y1 = -1;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      if (!p.m[y * w + x]) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < x0 || y1 < y0) return false;
+  const bw = x1 - x0 + 1; const bh = y1 - y0 + 1;
+  if (bh / bw < 2.0) return false;
+  let two = 0; let rows = 0;
+  for (let y = y0 + Math.floor(bh * 0.66); y <= y1; y += 1) {
+    rows += 1;
+    let runs = 0; let inRun = false;
+    for (let x = x0; x <= x1; x += 1) {
+      const on = !!p.m[y * w + x];
+      if (on && !inRun) { runs += 1; inRun = true; } else if (!on) inRun = false;
+    }
+    if (runs >= 2) two += 1;
+  }
+  return rows > 0 && two / rows >= 0.3;
+}
 // the silhouette decides the build: a standing figure is tall and narrow
-function personMeasure(mask, S) {
-  let y0 = -1; let y1 = -1;
-  const lo = new Int32Array(S).fill(-1); const hi = new Int32Array(S).fill(-1);
-  for (let y = 0; y < S; y += 1) {
-    for (let x = 0; x < S; x += 1) {
-      if (!mask[y * S + x]) continue;
+function personMeasure(p, S) {
+  const mask = p.m; const mw = p.w; const mh = p.h;
+  let y0 = -1; let y1 = -1; let x0 = mw; let x1 = -1;
+  const lo = new Int32Array(mh).fill(-1); const hi = new Int32Array(mh).fill(-1);
+  for (let y = 0; y < mh; y += 1) {
+    for (let x = 0; x < mw; x += 1) {
+      if (!mask[y * mw + x]) continue;
       if (y0 < 0) y0 = y;
       y1 = y;
       if (lo[y] < 0) lo[y] = x;
       hi[y] = x;
     }
   }
-  if (y0 < 0) return null;
+  if (y0 < 0 || x1 < x0) { x1 = -1; }
+  for (let y = 0; y < mh; y += 1) { if (lo[y] >= 0) { if (lo[y] < x0) x0 = lo[y]; if (hi[y] > x1) x1 = hi[y]; } }
+  if (y0 < 0 || x1 < x0) return null;
   const Hpx = y1 - y0 + 1;
   const span = (f0, f1, pick) => {
     let best = pick === "min" ? 1e9 : -1;
     const a = Math.floor(y0 + Hpx * f0); const b = Math.ceil(y0 + Hpx * f1);
     for (let y = a; y <= b; y += 1) {
-      if (y < 0 || y >= S || lo[y] < 0) continue;
+      if (y < 0 || y >= mh || lo[y] < 0) continue;
       const w = hi[y] - lo[y] + 1;
       if (pick === "min") { if (w < best) best = w; } else if (w > best) best = w;
     }
@@ -822,7 +853,6 @@ function personMeasure(mask, S) {
   const H = 1.72;
   return {
     H,
-    aspect: Hpx / Math.max(1, (Math.max(...Array.from(hi)) - Math.min(...Array.from(lo).filter((v) => v >= 0)))),
     headW: Math.min(0.19, Math.max(0.09, f(head, 0.13))) * H,
     shoulderW: Math.min(0.34, Math.max(0.16, f(shoulder, 0.22))) * H,
     chestW: Math.min(0.32, Math.max(0.15, f(chest, 0.20))) * H,
@@ -1069,25 +1099,7 @@ async function run360(files) {
   }
   if (window.__m360) window.__m360.planCv = +planCv.toFixed(3);
   // a standing figure is tall and narrow; it must never be revolved
-  const personGuess = (() => {
-    let bestAsp = 0;
-    for (const v of norm) {
-      let y0 = -1; let y1 = -1; let x0 = S; let x1 = -1;
-      for (let y = 0; y < S; y += 1) {
-        for (let x = 0; x < S; x += 1) {
-          if (!v.m[y * S + x]) continue;
-          if (y0 < 0) y0 = y;
-          y1 = y;
-          if (x < x0) x0 = x;
-          if (x > x1) x1 = x;
-        }
-      }
-      if (y0 < 0 || x1 < x0) continue;
-      const asp = (y1 - y0 + 1) / (x1 - x0 + 1);
-      if (asp > bestAsp) bestAsp = asp;
-    }
-    return bestAsp >= 1.9;
-  })();
+  const personGuess = src.some((p2) => looksLikePerson(p2));
   if (window.__m360) window.__m360.personGuess = personGuess;
   const confident = !personGuess && best.score >= 0.7 && planCv <= 0.18;
   const flatDepth = new Uint8Array(S * S).fill(128);
@@ -1298,6 +1310,7 @@ async function run360(files) {
       }
       return x1 < x0 ? null : { x0, x1, y0, y1, n, w: x1 - x0 + 1, h: y1 - y0 + 1 };
     };
+    const mapNorm = (i) => (pickInfo.chosen && pickInfo.chosen[i] !== undefined ? pickInfo.chosen[i] : i);
     const topBb = top ? bboxOf(top) : null;
     const topRectFill = topBb ? topBb.n / (topBb.w * topBb.h) : 0;
     // the plan photo is often a perspective shot, not a true top view. A box also
@@ -1367,11 +1380,10 @@ async function run360(files) {
     if (!mesh && frBb0) {
       // a person is not a solid of revolution and never a carved silhouette: build
       // a body and fit it to the measurements instead
-      const asp = frBb0.h / Math.max(1, frBb0.w);
-      const personLike = asp >= 1.9;
+      const personLike = usedViews.some((v, i) => looksLikePerson(src[sideIdx[mapNorm(i)]]));
       if (personLike) {
-        const meas = personMeasure(usedViews[frPick].mask, S);
-        const frontPhoto = src[sideIdx[frPick]];
+        const frontPhoto = src[sideIdx[mapNorm(frPick)]] || src[sideIdx[frPick]];
+        const meas = frontPhoto ? personMeasure(frontPhoto, S) : null;
         if (meas && frontPhoto) {
           const cols5 = personColours(frontPhoto);
           const rowsIdx = { skin: 0, hair: 1, shirt: 2, trousers: 3, shoes: 4 };
