@@ -396,8 +396,11 @@ async function run360(files) {
   setStage(1, "done"); progress(45);
 
   setStage(2, "run");
-  const m360 = await import("./m360.js");
-  const fc = await import("./fuse-core.js");
+  // the page is loaded as app.js?v=<build>; carry that build into the dynamic
+  // imports, or the browser HTTP cache hands back the previous m360.js
+  const BUILD = (import.meta.url.match(/[?&]v=([^&]+)/) || [])[1] || "0";
+  const m360 = await import("./m360.js?v=" + BUILD);
+  const fc = await import("./fuse-core.js?v=" + BUILD);
   const S = 160;
   // the photo taken from above is the squarest silhouette; the rest are side views
   let topIdx = -1, bestAr = 1e9;
@@ -1063,9 +1066,8 @@ $("file").onchange = (e) => {
   if (list.length > 1) {
     run360(list).catch((e) => {
       // never swap the result silently: say what the 360 pass hit, then fall back
-      $("err").hidden = false;
-      $("err").textContent = "360: " + (e && e.message ? e.message : e);
-      run(list[0]);
+      const msg = "360: " + (e && e.message ? e.message : e);
+      run(list[0]).finally(() => { $("err").hidden = false; $("err").textContent = msg; });
     });
   }
   else run(list[0]);
