@@ -659,6 +659,7 @@ function personGeometry(m, rows) {
     { y: waistY, rx: m.waistW * 0.5, rz: m.waistW * 0.31 },
     { y: chestY, rx: m.chestW * 0.5, rz: m.chestW * 0.29 },
     { y: shoulderY, rx: m.shoulderW * 0.5, rz: m.shoulderW * 0.24 },
+    { y: shoulderY + 0.025 * H, rx: m.shoulderW * 0.34, rz: m.shoulderW * 0.18 },
   ], 16, rows.shirt, true, true);
   // pelvis
   loft([
@@ -757,6 +758,8 @@ function personColours(p) {
       if (y < 0 || y >= h) continue;
       for (let x = x0; x <= x1; x += 1) {
         if (!m[y * w + x]) continue;
+        // stay off the outline: the edge pixels carry the background
+        if (!m[y * w + x - 2] || !m[y * w + x + 2] || !m[(y - 2) * w + x] || !m[(y + 2) * w + x]) continue;
         const k = (y * w + x) * 4;
         if (dat[k + 3] < 200) continue;
         r += dat[k]; g += dat[k + 1]; b += dat[k + 2]; n += 1;
@@ -1770,7 +1773,7 @@ async function run360(files) {
   // silhouette does not describe this object, so the shape is dimmed behind a plain
   // warning instead of being presented as a trustworthy result
   const mm2 = window.__m360 || {};
-  showShapeWarning(confident ? null : (mm2.method === "hull" ? (mm2.weak ? "hull2" : "hull") : (mm2.method === "box" ? "hull" : "shape")));
+  showShapeWarning(confident ? null : (mm2.method === "person" ? "person" : (mm2.method === "hull" ? (mm2.weak ? "hull2" : "hull") : (mm2.method === "box" ? "hull" : "shape"))));
   await showModel(url, glb, stats);
   await setModel(mesh, atlas, stats, glb);
   setStage(5, "done"); progress(100);
@@ -1794,6 +1797,15 @@ function showShapeWarning(kind) {
     el.style.cssText = "margin:0 0 10px;padding:10px 14px;border-radius:12px;border:1px solid #f0b429;background:#3a2c08;color:#ffe6a8;font:600 14px/1.7 system-ui,sans-serif";
     const host = box && box.parentElement ? box.parentElement : document.body;
     host.insertBefore(el, box);
+  }
+  if (kind === "person") {
+    el.style.borderColor = "#4c8cff";
+    el.style.background = "#0d2038";
+    el.style.color = "#cfe2ff";
+    el.textContent = lang === "en"
+      ? "Built on a standard body: height and proportions come from your photos, and colours are sampled from them. The face is not a photo map, so fine facial detail is not carried."
+      : "المجسم مبني على هيكل جسم قياسي: الطول والنسب من صورك، والألوان متاخدة منها. الوش مش خريطة صورة، فالتفاصيل الدقيقة للملامح مش موجودة.";
+    return;
   }
   if (kind === "hull2") {
     el.textContent = lang === "en"
