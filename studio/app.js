@@ -469,7 +469,7 @@ async function run360(files) {
   const areaOfMask0 = (mm) => { let c = 0; for (let i = 0; i < mm.length; i += 1) c += mm[i] ? 1 : 0; return c; };
   const bodyArea0 = areaOfMask0(profMask);
   const handleArea0 = profSplit.handle ? areaOfMask0(profSplit.handle) : 0;
-  const hasHandle0 = handleArea0 > bodyArea0 * 0.06;
+  const hasHandle0 = handleArea0 > bodyArea0 * 0.045;
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
     segments: quality === "fast" ? 48 : quality === "realistic" ? 96 : 72,
@@ -551,8 +551,8 @@ function showShapeWarning(kind) {
     host.insertBefore(el, box);
   }
   el.textContent = lang === "en"
-    ? "Shape not guaranteed: the multi-photo mode is tuned for simple, round objects like a mug or a vase. For anything else the result can be wrong, so treat this model as a rough draft."
-    : "الشكل ده مش مضمون: طريقة الصور المتعددة مظبوطة للأجسام البسيطة زي الكوباية والمزهرية. لأي جسم تاني النتيجة ممكن تطلع غلط، فاعتبرها مسودة.";
+    ? "Shape not guaranteed: multi-photo mode is tuned for simple objects like a mug, a vase or a jar. For anything else the result can be wrong, so treat this model as a rough draft. The 0.7 confidence score is a coarse filter for clearly wrong results, estimated from six samples, not a guarantee."
+    : "الشكل ده مش مضمون: طريقة الصور المتعددة مظبوطة للأجسام البسيطة زي الكوباية والمزهرية والبرطمان. لأي جسم تاني النتيجة ممكن تطلع غلط، فاعتبرها مسودة. درجة الثقة (٠٫٧) فلتر خشن بيمسك الحالات الواضحة إنها غلط، وهي تقدير على ٦ عينات مش ضمان.";
   if (box) box.style.filter = "saturate(0.5) opacity(0.55)";
 }
 
