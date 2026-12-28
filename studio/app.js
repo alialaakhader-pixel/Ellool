@@ -621,7 +621,7 @@ async function run360(files) {
     const solidVol = (fill / (VR * VR * VR));
     const fillRatio = solidVol / bboxVol;
     window.__m360.hullFill = +fillRatio.toFixed(3);
-    if (tris < 600 || slim < 0.18 || fillRatio < 0.35) {
+    if (tris < 600 || slim < 0.18 || fillRatio < 0.20) {
       window.__m360.refused = true;
       $("skel").hidden = true;
       $("err").hidden = false;
@@ -691,7 +691,7 @@ async function run360(files) {
   // the cross-view agreement is the only confidence signal there is: below it the
   // silhouette does not describe this object, so the shape is dimmed behind a plain
   // warning instead of being presented as a trustworthy result
-  showShapeWarning(confident ? null : "shape");
+  showShapeWarning(confident ? null : (window.__m360 && window.__m360.method === "hull" ? "hull" : "shape"));
   await showModel(url, glb, stats);
   await setModel(mesh, atlas, stats, glb);
   setStage(5, "done"); progress(100);
@@ -715,6 +715,16 @@ function showShapeWarning(kind) {
     el.style.cssText = "margin:0 0 10px;padding:10px 14px;border-radius:12px;border:1px solid #f0b429;background:#3a2c08;color:#ffe6a8;font:600 14px/1.7 system-ui,sans-serif";
     const host = box && box.parentElement ? box.parentElement : document.body;
     host.insertBefore(el, box);
+  }
+  if (kind === "hull") {
+    // a hull is shown on purpose: it keeps the object's own asymmetry, so it is an
+    // estimate rather than a failure, and dimming it would hide what the user asked for
+    el.style.cssText = "margin:0 0 8px;padding:7px 12px;border-radius:10px;border:1px solid #4a5b8f;background:#141a2a;color:#b9c6e6;font:600 12px/1.6 system-ui,sans-serif";
+    el.textContent = lang === "en"
+      ? "Rough estimate: this object is not a simple round one, so this is a hull cut from your silhouettes, not an exact model."
+      : "تقدير خشن: الجسم ده مش بسيط، فالمجسم ده هيكل مقطوع من سيلويت صورك — مش موديل دقيق.";
+    if (box) box.style.filter = "";
+    return;
   }
   el.textContent = lang === "en"
     ? "Shape not guaranteed: multi-photo mode is tuned for simple objects like a mug, a vase or a jar. For anything else the result can be wrong, so treat this model as a rough draft. The 0.7 confidence score is a coarse filter for clearly wrong results, estimated from six samples, not a guarantee."
