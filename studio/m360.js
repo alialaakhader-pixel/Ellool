@@ -229,7 +229,10 @@ export function carveMug(views, R, extent, top, opts = {}) {
   const parts = views.map((v) => {
     const sin = v.sin === undefined ? Math.sin(v.angle || 0) : v.sin;
     const cos = v.cos === undefined ? Math.cos(v.angle || 0) : v.cos;
-    return { ...v, sin, cos, ...splitHandle({ m: v.mask || v.m, w: v.w, h: v.h }) };
+    const mask = v.mask || v.m;
+    const sp = splitHandle({ m: mask, w: v.w, h: v.h }) || {};
+    // some masks have no separable handle; the whole mask is then the body
+    return { ...v, sin, cos, body: sp.body || mask, handle: sp.handle || null };
   });
   const solid = new Uint8Array(R * R * R);
   const idx = (x, y, z) => (z * R + y) * R + x;
