@@ -794,7 +794,9 @@ async function run360(files) {
   let textured = 0;
   try {
     for (let k = 0; k < cellsN; k += 1) {
-      const vi = isHull ? k : profIdx;
+      // every cell holds the same photo: the uv picks a cell per face, and two
+      // photos that do not line up to the pixel band the surface light/dark
+      const vi = isHull ? 0 : profIdx;
       const ph = src[sideIdx[vi]];
       const st = norm[vi];
       if (!ph || !ph.canvas || !st || !st.cx) continue;
