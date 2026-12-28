@@ -347,7 +347,11 @@ async function run(file) {
       ms: performance.now() - started,
       mode: quality,
     };
-    await showModel(url, glb, stats);
+    // the cross-view agreement is the only confidence signal we have: below it the
+  // silhouette carving does not describe this object, so the shape is shown dimmed
+  // behind a plain warning instead of being presented as a result
+  showShapeWarning(confident ? null : "shape");
+  await showModel(url, glb, stats);
     await setModel(mesh, img.canvas, stats, glb);
     setStage(5, "done"); progress(100);
     await saveHistory(glb, thumb(img.canvas), file.name || "model", mesh, img.canvas.toDataURL("image/png"), stats);
@@ -419,6 +423,7 @@ async function run360(files) {
   const top = best.tp;
   const cal = best.cal;
   const topIdx = best.cand;
+  const confident = best.score >= 0.7;
   const flatDepth = new Uint8Array(S * S).fill(128);
   const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: flatDepth, angle: cal.angles[i] }));
   // visible proof of what actually went into the hull: one entry per photo
@@ -502,6 +507,29 @@ async function run360(files) {
   setStage(5, "done"); progress(100);
   await saveHistory(glb, thumb(atlas), (files[0] && files[0].name) || "model-360", mesh, atlas.toDataURL("image/png"), stats);
   $("skel").hidden = true;
+}
+
+/* ---------- honesty banner for the multi-photo path ---------- */
+function showShapeWarning(kind) {
+  let el = document.getElementById("m360warn");
+  const box = document.getElementById("viewerBox");
+  if (!kind) {
+    if (el) el.remove();
+    if (box) box.style.filter = "";
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "m360warn";
+    el.setAttribute("role", "alert");
+    el.style.cssText = "margin:0 0 10px;padding:10px 14px;border-radius:12px;border:1px solid #f0b429;background:#3a2c08;color:#ffe6a8;font:600 14px/1.7 system-ui,sans-serif";
+    const host = box && box.parentElement ? box.parentElement : document.body;
+    host.insertBefore(el, box);
+  }
+  el.textContent = lang === "en"
+    ? "Shape not guaranteed: the multi-photo mode is tuned for simple, round objects like a mug or a vase. For anything else the result can be wrong, so treat this model as a rough draft."
+    : "الشكل ده مش مضمون: طريقة الصور المتعددة مظبوطة للأجسام البسيطة زي الكوباية والمزهرية. لأي جسم تاني النتيجة ممكن تطلع غلط، فاعتبرها مسودة.";
+  if (box) box.style.filter = "saturate(0.5) opacity(0.55)";
 }
 
 /* ---------- viewer (three.js core only, no addons, no external HDR) ---------- */
