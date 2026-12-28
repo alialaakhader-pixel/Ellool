@@ -404,7 +404,7 @@ function cleanMask(mask, w, h, grow) {
 /* ---------- a real box for box-shaped objects ---------- */
 // A carved hull of two photos is a sheet with steps. When the plan silhouette is a
 // rectangle, the object is a box: fit one, and put a photo on each of its faces.
-function boxGeometry(W, H, D, rectF, rectS, rectT) {
+function boxGeometry(W, H, D, rectF, rectSR, rectSL, rectT, rectB) {
   const hw = W / 2; const hh = H / 2; const hd = D / 2;
   const P = []; const N = []; const U = []; const I = [];
   const quad = (c, n, uv) => {
@@ -416,17 +416,17 @@ function boxGeometry(W, H, D, rectF, rectS, rectT) {
     }
     I.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  const f = rectF; const s = rectS; const t = rectT || rectF;
+  const f = rectF; const sr = rectSR || rectF; const sl = rectSL || sr;
+  const t = rectT || f; const b = rectB || t;
   // front (+z) and back (-z) carry the front photo
   quad([[-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]], [0, 0, 1], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, f.v1], [f.u0, f.v1]]);
   quad([[hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd]], [0, 0, -1], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, f.v1], [f.u0, f.v1]]);
-  // the sides carry the side photo
-  quad([[hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]], [1, 0, 0], [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]]);
-  quad([[-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]], [-1, 0, 0], [[s.u1, s.v0], [s.u0, s.v0], [s.u0, s.v1], [s.u1, s.v1]]);
-  // lid and base take a flat swatch of the object's own colour: a strip of the
-  // photo carried the background and drew a dark line along the fold
+  // each side carries its own photo when the set has one
+  quad([[hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]], [1, 0, 0], [[sr.u0, sr.v0], [sr.u1, sr.v0], [sr.u1, sr.v1], [sr.u0, sr.v1]]);
+  quad([[-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]], [-1, 0, 0], [[sl.u1, sl.v0], [sl.u0, sl.v0], [sl.u0, sl.v1], [sl.u1, sl.v1]]);
+  // lid and base: a real top photo when the set has one, otherwise a soft gradient
   quad([[-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]], [0, 1, 0], [[t.u0, t.v0], [t.u1, t.v0], [t.u1, t.v1], [t.u0, t.v1]]);
-  quad([[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]], [0, -1, 0], [[t.u0, t.v0], [t.u1, t.v0], [t.u1, t.v1], [t.u0, t.v1]]);
+  quad([[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]], [0, -1, 0], [[b.u0, b.v0], [b.u1, b.v0], [b.u1, b.v1], [b.u0, b.v1]]);
   return { positions: new Float32Array(P), normals: new Float32Array(N), uvs: new Float32Array(U), indices: new Uint32Array(I), box: true };
 }
 
@@ -881,6 +881,21 @@ async function run360(files) {
         const off = Math.abs(d - Math.PI / 2);
         if (off < sBest) { sBest = off; si = i; }
       }
+      // the left and right faces want the views nearest +90 and -90 from the front
+      const pickSide = (want) => {
+        let bestI = si; let bestD = 1e9;
+        for (let i = 0; i < usedViews.length; i += 1) {
+          if (i === fr) continue;
+          let d = (usedViews[i].angle - usedViews[fr].angle) % (Math.PI * 2);
+          if (d > Math.PI) d -= Math.PI * 2;
+          if (d < -Math.PI) d += Math.PI * 2;
+          const off = Math.abs(d - want);
+          if (off < bestD) { bestD = off; bestI = i; }
+        }
+        return bestI;
+      };
+      const siR = pickSide(Math.PI / 2);
+      const siL = pickSide(-Math.PI / 2);
       const frBb = bboxOf({ m: usedViews[fr].mask });
       const siBb = si >= 0 ? bboxOf({ m: usedViews[si].mask }) : null;
       if (frBb) {
@@ -892,7 +907,14 @@ async function run360(files) {
           u0: (k + bb.x0 / S) / 2, u1: (k + (bb.x1 + 1) / S) / 2,
           v0: 1 - (bb.y1 + 1) / S, v1: 1 - bb.y0 / S,
         });
-        boxUV = { front: fr, side: si, rectF: cellRect(0, frBb), rectS: cellRect(1, siBb || frBb), bbF: frBb, bbS: siBb || frBb, W, H, D };
+        const bbR = siR >= 0 ? bboxOf({ m: usedViews[siR].mask }) : siBb;
+        const bbL = siL >= 0 ? bboxOf({ m: usedViews[siL].mask }) : bbR;
+        const topUsable = !!(top && topRectFill >= 0.82 && topIdx >= 0 && src[topIdx]);
+        boxUV = {
+          front: fr, side: si, sideR: siR, sideL: siL, topUsable,
+          rectF: cellRect(0, frBb), rectS: cellRect(1, siBb || frBb),
+          bbF: frBb, bbS: siBb || frBb, bbR: bbR || frBb, bbL: bbL || bbR || frBb, W, H, D,
+        };
         const bm = boxGeometry(W, H, D, boxUV.rectF, boxUV.rectS);
         window.__m360.boxDims = [+W.toFixed(2), +H.toFixed(2), +D.toFixed(2)];
         window.__m360.boxFront = fr;
@@ -1075,7 +1097,7 @@ async function run360(files) {
   const isHull = !isBox && window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
   const cell = quality === "fast" ? 256 : quality === "ultra" ? 512 : 384;
   const cols = isHull || isBox ? 2 : 1;
-  const cellsN = isHull ? usedViews.length : (isBox ? 3 : 1);
+  const cellsN = isHull ? usedViews.length : (isBox ? 5 : 1);
   const rows = Math.max(1, Math.ceil(cellsN / cols));
   const atlas = document.createElement("canvas");
   atlas.width = cell * cols;
@@ -1090,9 +1112,30 @@ async function run360(files) {
       // every cell holds the same photo: the uv picks a cell per face, and two
       // photos that do not line up to the pixel band the surface light/dark
       // the box picks its own front and side views; map them back to the norm index
-      if (isBox && k === 2) continue;
+      if (isBox && k === 4) continue;
+      if (isBox && k === 3) {
+        // the plan photo is only a lid if its silhouette is a filled rectangle
+        if (!boxUV.topUsable) continue;
+        const tp2 = src[topIdx];
+        let x0 = tp2.w; let y0 = tp2.h; let x1 = -1; let y1 = -1;
+        for (let y = 0; y < tp2.h; y += 1) {
+          for (let x = 0; x < tp2.w; x += 1) {
+            if (!tp2.m[y * tp2.w + x]) continue;
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+        if (x1 <= x0 || y1 <= y0) continue;
+        const col3 = k % cols; const row3 = Math.floor(k / cols);
+        ag.setTransform(1, 0, 0, 1, 0, 0);
+        ag.drawImage(tp2.canvas, x0, y0, x1 - x0 + 1, y1 - y0 + 1, col3 * cell, row3 * cell, cell, cell);
+        textured += 1;
+        continue;
+      }
       const vi = isBox
-        ? (k === 0 ? toNorm(boxUV.front || 0) : toNorm(boxUV.side !== undefined && boxUV.side >= 0 ? boxUV.side : 0))
+        ? (k === 0 ? toNorm(boxUV.front || 0)
+          : k === 1 ? toNorm(boxUV.sideR !== undefined && boxUV.sideR >= 0 ? boxUV.sideR : (boxUV.side >= 0 ? boxUV.side : 0))
+            : toNorm(boxUV.sideL !== undefined && boxUV.sideL >= 0 ? boxUV.sideL : (boxUV.sideR >= 0 ? boxUV.sideR : 0)))
         : (isHull ? 0 : profIdx);
       const ph = src[sideIdx[vi]];
       const st = norm[vi];
@@ -1126,7 +1169,10 @@ async function run360(files) {
       return { u0: x0 / atlas.width, u1: x1 / atlas.width, v0: 1 - y1 / atlas.height, v1: 1 - y0 / atlas.height };
     };
     const rF = rectOf(0, boxUV.bbF, boxUV.front);
-    const rS = rectOf(1, boxUV.bbS, boxUV.side >= 0 ? boxUV.side : boxUV.front);
+    const rS1 = rectOf(1, boxUV.bbR, boxUV.sideR >= 0 ? boxUV.sideR : boxUV.front);
+    const rS2 = rectOf(2, boxUV.bbL, boxUV.sideL >= 0 ? boxUV.sideL : (boxUV.sideR >= 0 ? boxUV.sideR : boxUV.front));
+    const c3 = 3 % cols; const r3 = Math.floor(3 / cols);
+    const rTop = { u0: (c3 + 0.04) / cols, u1: (c3 + 0.96) / cols, v0: 1 - (r3 + 0.96) / rows, v1: 1 - (r3 + 0.04) / rows };
     // flat swatch for lid and base: the average colour inside the front silhouette
     let col3 = [200, 190, 178];
     try {
@@ -1139,13 +1185,20 @@ async function run360(files) {
       for (let i = 0; i < dat.length; i += 32) { if (dat[i + 3] < 200) continue; r += dat[i]; g2 += dat[i + 1]; b2 += dat[i + 2]; n2 += 1; }
       if (n2 > 20) col3 = [Math.round(r / n2), Math.round(g2 / n2), Math.round(b2 / n2)];
     } catch (e) { /* keep the default */ }
-    const c2 = 2 % cols; const r2 = Math.floor(2 / cols);
+    const c2 = 4 % cols; const r2 = Math.floor(4 / cols);
     ag.setTransform(1, 0, 0, 1, 0, 0);
-    ag.fillStyle = "rgb(" + col3[0] + "," + col3[1] + "," + col3[2] + ")";
+    // a flat fill read as dead card; a soft gradient of the object's own colour
+    // keeps the lid and base looking like a surface without inventing a photo
+    const gr = ag.createLinearGradient(c2 * cell, r2 * cell, c2 * cell, (r2 + 1) * cell);
+    const up = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    gr.addColorStop(0, "rgb(" + up(col3[0] * 1.07) + "," + up(col3[1] * 1.07) + "," + up(col3[2] * 1.07) + ")");
+    gr.addColorStop(1, "rgb(" + up(col3[0] * 0.86) + "," + up(col3[1] * 0.86) + "," + up(col3[2] * 0.86) + ")");
+    ag.fillStyle = gr;
     ag.fillRect(c2 * cell, r2 * cell, cell, cell);
     textured += 1;
-    const rT = { u0: (c2 + 0.25) / cols, u1: (c2 + 0.75) / cols, v0: 1 - (r2 + 0.75) / rows, v1: 1 - (r2 + 0.25) / rows };
-    const bm2 = boxGeometry(boxUV.W, boxUV.H, boxUV.D, rF, rS, rT);
+    const grad = { u0: (c2 + 0.2) / cols, u1: (c2 + 0.8) / cols, v0: 1 - (r2 + 0.8) / rows, v1: 1 - (r2 + 0.2) / rows };
+    const rT = boxUV.topUsable ? rTop : grad;
+    const bm2 = boxGeometry(boxUV.W, boxUV.H, boxUV.D, rF, rS1, rS2, rT, grad);
     mesh = bm2;
     window.__m360.hullTris = bm2.indices.length / 3;
     window.__m360.tris = bm2.indices.length / 3;
