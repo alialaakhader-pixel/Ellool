@@ -465,7 +465,39 @@ async function run360(files) {
   const top = best.tp;
   const cal = best.cal;
   const topIdx = best.cand;
-  const confident = best.score >= 0.7;
+  // is the plan a circle? a solid of revolution has a round footprint; a box does
+  // not, and its silhouettes still agree across views, so agreement alone cannot
+  // tell them apart. Coefficient of variation of the boundary radius around the
+  // centre: a circle is small, a rectangle is large.
+  const planCv = (() => {
+    if (!best.tp) return 1;
+    const mm = best.tp.m;
+    let sx2 = 0; let sy2 = 0; let n = 0;
+    for (let y = 0; y < S; y += 1) {
+      for (let x = 0; x < S; x += 1) if (mm[y * S + x]) { sx2 += x; sy2 += y; n += 1; }
+    }
+    if (n < 50) return 1;
+    const cx2 = sx2 / n; const cy2 = sy2 / n;
+    const radii = [];
+    const dirs = 72;
+    for (let k = 0; k < dirs; k += 1) {
+      const a = (k / dirs) * Math.PI * 2;
+      const dx = Math.cos(a); const dy = Math.sin(a);
+      let last = 0;
+      for (let r = 1; r < S; r += 1) {
+        const x = Math.round(cx2 + dx * r); const y = Math.round(cy2 + dy * r);
+        if (x < 0 || y < 0 || x >= S || y >= S) break;
+        if (mm[y * S + x]) last = r; else if (last) break;
+      }
+      if (last) radii.push(last);
+    }
+    if (radii.length < 12) return 1;
+    const mean = radii.reduce((a2, r) => a2 + r, 0) / radii.length;
+    const varr = radii.reduce((a2, r) => a2 + (r - mean) * (r - mean), 0) / radii.length;
+    return mean > 0 ? Math.sqrt(varr) / mean : 1;
+  })();
+  if (window.__m360) window.__m360.planCv = +planCv.toFixed(3);
+  const confident = best.score >= 0.7 && planCv <= 0.18;
   const flatDepth = new Uint8Array(S * S).fill(128);
   const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: flatDepth, angle: cal.angles[i] }));
   // visible proof of what actually went into the hull: one entry per photo
