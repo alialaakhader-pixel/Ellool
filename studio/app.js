@@ -19,6 +19,11 @@ const I18N = {
     badge: "مجاني · بدون حساب · بدون سيرفر",
     drop: "اسحب صورة هنا أو اضغط للاختيار",
     dropSub: "JPG · PNG · WebP · HEIC — بنصغّرها لوحدنا",
+    cropTitle: "اقصص الحاجة من الصورة",
+    cropHint: "حرّك الإطار بإيدك على الجسم بس. الإطار بيتطبق على كل الصور بنفس النسبة.",
+    cropAuto: "تلقائي",
+    cropSkip: "من غير قص",
+    cropDone: "كمّل",
     multiNote: "لأجسام بسيطة زي الكوباية والمزهرية والبرطمان. لو جسمك غير كده، استخدم صورة واحدة.",
     pick: "اختار صورة",
     q1: "سريع", q2: "متوازن", q3: "واقعي",
@@ -47,6 +52,11 @@ const I18N = {
     badge: "Free · No account · No server",
     drop: "Drag a photo here, or tap to choose",
     dropSub: "JPG · PNG · WebP · HEIC — we downscale for you",
+    cropTitle: "Crop the object",
+    cropHint: "Drag the frame around the object with one finger. It applies to every photo at the same relative position.",
+    cropAuto: "Auto",
+    cropSkip: "No crop",
+    cropDone: "Continue",
     multiNote: "For simple objects like a mug, a vase or a jar. If your object is not one of those, use a single photo.",
     pick: "Choose photo",
     q1: "Fast", q2: "Balanced", q3: "Ultra",
@@ -1171,8 +1181,191 @@ $("themeBtn").onclick = () => {
 };
 $("pickBtn").onclick = (e) => { e.stopPropagation(); $("file").click(); };
 $("drop").onclick = () => $("file").click();
+/* ---------- crop step: frame the object on the original photo ---------- */
+// One frame, drawn over the first photo, applied at the same relative position to
+// every selected photo. The background is the biggest cause of a wrong shape, so
+// the user picks what counts as the object before anything is processed.
+function openCrop(files, done) {
+  const t = I18N[lang];
+  const url = URL.createObjectURL(files[0]);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    build(img);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); done(files); };
+  img.src = url;
+
+  function build(im) {
+    const wrap = document.createElement("div");
+    wrap.id = "cropModal";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(6,10,20,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px;font:14px/1.5 system-ui,sans-serif;color:#e8ecf5";
+    const title = document.createElement("div");
+    title.textContent = t.cropTitle;
+    title.style.cssText = "font-weight:700;font-size:16px;text-align:center";
+    const hint = document.createElement("div");
+    hint.textContent = t.cropHint;
+    hint.style.cssText = "opacity:.72;font-size:12px;text-align:center;max-width:36ch";
+    const cv = document.createElement("canvas");
+    cv.style.cssText = "touch-action:none;border-radius:12px;max-width:100%;background:#000;cursor:grab";
+    const W = Math.min(window.innerWidth - 36, 460);
+    const H = Math.round(W * (im.height / im.width));
+    cv.width = Math.round(W * (window.devicePixelRatio || 1));
+    cv.height = Math.round(H * (window.devicePixelRatio || 1));
+    cv.style.width = W + "px";
+    cv.style.height = H + "px";
+    const ctx = cv.getContext("2d");
+    let rect = { x: 0, y: 0, w: W, h: H };
+    const pad = 8;
+    function clampRect(r) {
+      r.w = Math.max(24, Math.min(W, r.w));
+      r.h = Math.max(24, Math.min(H, r.h));
+      r.x = Math.max(0, Math.min(W - r.w, r.x));
+      r.y = Math.max(0, Math.min(H - r.h, r.y));
+      return r;
+    }
+    function paint() {
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(im, 0, 0, W, H);
+      ctx.fillStyle = "rgba(4,8,16,.62)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.x, rect.y, rect.w, rect.h);
+      ctx.clip();
+      ctx.drawImage(im, 0, 0, W, H);
+      ctx.restore();
+      ctx.strokeStyle = "#7c8cff";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
+      ctx.fillStyle = "#7c8cff";
+      const hs = 6;
+      [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h]]
+        .forEach(([hx, hy]) => ctx.fillRect(hx - hs, hy - hs, hs * 2, hs * 2));
+    }
+    paint();
+
+    let mode = null; let sx = 0; let sy = 0; let start = null;
+    const pos = (ev) => {
+      const b = cv.getBoundingClientRect();
+      return { x: (ev.clientX - b.left) * (W / b.width), y: (ev.clientY - b.top) * (H / b.height) };
+    };
+    cv.addEventListener("pointerdown", (ev) => {
+      cv.setPointerCapture(ev.pointerId);
+      const p = pos(ev);
+      const near = (px, py) => Math.abs(p.x - px) < 18 && Math.abs(p.y - py) < 18;
+      const corners = {
+        nw: near(rect.x, rect.y), ne: near(rect.x + rect.w, rect.y),
+        sw: near(rect.x, rect.y + rect.h), se: near(rect.x + rect.w, rect.y + rect.h),
+      };
+      mode = Object.keys(corners).find((k) => corners[k]) || "move";
+      sx = p.x; sy = p.y; start = { ...rect };
+    });
+    cv.addEventListener("pointermove", (ev) => {
+      if (!mode) return;
+      const p = pos(ev);
+      const dx = p.x - sx; const dy = p.y - sy;
+      if (mode === "move") rect = clampRect({ ...start, x: start.x + dx, y: start.y + dy });
+      else {
+        const r = { ...start };
+        if (mode.includes("w")) { r.x = start.x + dx; r.w = start.w - dx; }
+        if (mode.includes("e")) { r.w = start.w + dx; }
+        if (mode.includes("n")) { r.y = start.y + dy; r.h = start.h - dy; }
+        if (mode.includes("s")) { r.h = start.h + dy; }
+        rect = clampRect(r);
+      }
+      paint();
+    });
+    const stop = () => { mode = null; };
+    cv.addEventListener("pointerup", stop);
+    cv.addEventListener("pointercancel", stop);
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;justify-content:center";
+    function btn(label, primary) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.style.cssText = "padding:11px 16px;border-radius:12px;border:1px solid " + (primary ? "#7c8cff" : "#39415c") + ";background:" + (primary ? "#3b46c9" : "#151a28") + ";color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer";
+      return b;
+    }
+    const auto = btn(t.cropAuto, false);
+    auto.onclick = () => {
+      const c = document.createElement("canvas");
+      const sw = 160; const sh = Math.max(1, Math.round(sw * (im.height / im.width)));
+      c.width = sw; c.height = sh;
+      const g = c.getContext("2d");
+      g.drawImage(im, 0, 0, sw, sh);
+      const d = g.getImageData(0, 0, sw, sh).data;
+      const corner = [0, 0, 0].map((_, k) => d[(0 * sw + 0) * 4 + k]);
+      let x0 = sw; let y0 = sh; let x1 = -1; let y1 = -1;
+      for (let y = 0; y < sh; y += 1) {
+        for (let x = 0; x < sw; x += 1) {
+          const i = (y * sw + x) * 4;
+          const dist = Math.abs(d[i] - corner[0]) + Math.abs(d[i + 1] - corner[1]) + Math.abs(d[i + 2] - corner[2]);
+          if (dist > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+      }
+      if (x1 > x0 && y1 > y0) {
+        const mx = (x1 - x0) * 0.08 + 2; const my = (y1 - y0) * 0.08 + 2;
+        rect = clampRect({
+          x: ((x0 - mx) / sw) * W, y: ((y0 - my) / sh) * H,
+          w: ((x1 - x0 + 2 * mx) / sw) * W, h: ((y1 - y0 + 2 * my) / sh) * H,
+        });
+        paint();
+      }
+    };
+    const skip = btn(t.cropSkip, false);
+    const ok = btn(t.cropDone, true);
+    row.append(auto, skip, ok);
+    wrap.append(title, hint, cv, row);
+    document.body.appendChild(wrap);
+
+    skip.onclick = () => { wrap.remove(); done(files); };
+    ok.onclick = () => {
+      const nx = rect.x / W; const ny = rect.y / H; const nw = rect.w / W; const nh = rect.h / H;
+      ok.disabled = true;
+      Promise.all(files.map((f) => cropFile(f, nx, ny, nw, nh)))
+        .then((out) => { wrap.remove(); done(out.filter(Boolean)); })
+        .catch(() => { wrap.remove(); done(files); });
+    };
+  }
+}
+
+function cropFile(file, nx, ny, nw, nh) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const sx = Math.round(img.width * nx);
+      const sy = Math.round(img.height * ny);
+      const sw = Math.max(8, Math.round(img.width * nw));
+      const sh = Math.max(8, Math.round(img.height * nh));
+      const max = 1024;
+      const k = Math.min(1, max / Math.max(sw, sh));
+      const c = document.createElement("canvas");
+      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+      c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      c.toBlob((b) => {
+        resolve(b ? new File([b], (file.name || "photo").replace(/\.[^.]+$/, "") + "-crop.jpg", { type: "image/jpeg" }) : file);
+      }, "image/jpeg", 0.92);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
 $("file").onchange = (e) => {
   const list = Array.from(e.target.files || []);
+  if (!list.length) return;
+  e.target.value = "";
+  openCrop(list, (picked) => startPipeline(picked));
+};
+function startPipeline(picked) {
+  const list = picked;
   if (!list.length) return;
   // one photo: the single-image pipeline, untouched. Three or four: the 360 hull.
   if (list.length > 1) {
@@ -1189,7 +1382,7 @@ const drop = $("drop");
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("hot"); }));
 drop.addEventListener("drop", (e) => {
   const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (f) run(f);
+  if (f) openCrop([f], (picked) => startPipeline(picked));
 });
 $("shareBtn").onclick = async () => {
   if (!current) return;
