@@ -682,6 +682,16 @@ export function latheBody(mask, opts = {}) {
     for (let i = 1; i < rows.length - 1; i += 1) next[i] = (rows[i - 1].r + rows[i].r * 2 + rows[i + 1].r) / 4;
     rows.forEach((r, i) => { r.r = next[i]; });
   }
+  if (opts.hardStraighten) {
+    // a handle is the one clear signal that this is a mug, and a mug's wall is a
+    // cylinder: flatten to the median so a cut-out handle cannot leave a waist
+    const sorted = rows.map((r) => r.r).sort((x, y) => x - y);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    rows.forEach((r, i) => {
+      const t = i / Math.max(1, rows.length - 1);
+      r.r = median * (0.985 + 0.03 * t);
+    });
+  }
   if (opts.straighten !== false) {
     const n = rows.length;
     const edge = Math.max(1, Math.round(n * 0.06));

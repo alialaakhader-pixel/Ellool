@@ -466,10 +466,15 @@ async function run360(files) {
   const profSplit = m360.splitHandle({ m: norm[profIdx].m, w: S, h: S }) || {};
   if (window.__m360) { window.__m360.profileSpread = +profSpread.toFixed(3); window.__m360.profileIdx = profIdx; }
   const profMask = profSplit.body || norm[profIdx].m;
+  const areaOfMask0 = (mm) => { let c = 0; for (let i = 0; i < mm.length; i += 1) c += mm[i] ? 1 : 0; return c; };
+  const bodyArea0 = areaOfMask0(profMask);
+  const handleArea0 = profSplit.handle ? areaOfMask0(profSplit.handle) : 0;
+  const hasHandle0 = handleArea0 > bodyArea0 * 0.06;
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
     extent: 1,
     segments: quality === "fast" ? 48 : quality === "realistic" ? 96 : 72,
     profileSmooth: 7,
+    hardStraighten: hasHandle0,
   });
   if (!bodyMesh.indices.length) throw new Error("profile too thin to revolve");
   const bodyR = bodyMesh.radius || 0.24;
@@ -477,10 +482,9 @@ async function run360(files) {
   // overlapping the wall so the two read as one object
   // only a silhouette that really carries a handle gets one; a vase must come out
   // as a vase, not as a mug with a ring bolted on
-  const areaOfMask = (mm) => { let c = 0; for (let i = 0; i < mm.length; i += 1) c += mm[i] ? 1 : 0; return c; };
-  const bodyArea = areaOfMask(profMask);
-  const handleArea = profSplit.handle ? areaOfMask(profSplit.handle) : 0;
-  const hasHandle = handleArea > bodyArea * 0.06;
+  const bodyArea = bodyArea0;
+  const handleArea = handleArea0;
+  const hasHandle = hasHandle0;
   window.__m360.hasHandle = hasHandle;
   window.__m360.handleRatio = +(handleArea / Math.max(1, bodyArea)).toFixed(3);
   const handleMesh = hasHandle ? m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
