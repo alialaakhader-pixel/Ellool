@@ -400,6 +400,37 @@ function cleanMask(mask, w, h, grow) {
   return fin;
 }
 
+
+/* ---------- a real box for box-shaped objects ---------- */
+// A carved hull of two photos is a sheet with steps. When the plan silhouette is a
+// rectangle, the object is a box: fit one, and put a photo on each of its faces.
+function boxGeometry(W, H, D, rectF, rectS) {
+  const hw = W / 2; const hh = H / 2; const hd = D / 2;
+  const P = []; const N = []; const U = []; const I = [];
+  const quad = (c, n, uv) => {
+    const base = P.length / 3;
+    for (let k = 0; k < 4; k += 1) {
+      P.push(c[k][0], c[k][1], c[k][2]);
+      N.push(n[0], n[1], n[2]);
+      U.push(uv[k][0], uv[k][1]);
+    }
+    I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const f = rectF; const s = rectS;
+  // front (+z) and back (-z) carry the front photo
+  quad([[-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]], [0, 0, 1], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, f.v1], [f.u0, f.v1]]);
+  quad([[hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd]], [0, 0, -1], [[f.u1, f.v0], [f.u0, f.v0], [f.u0, f.v1], [f.u1, f.v1]]);
+  // the sides carry the side photo
+  quad([[hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]], [1, 0, 0], [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]]);
+  quad([[-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]], [-1, 0, 0], [[s.u1, s.v0], [s.u0, s.v0], [s.u0, s.v1], [s.u1, s.v1]]);
+  // lid and base take the top strip of the front photo
+  const vt = f.v1 - (f.v1 - f.v0) * 0.22;
+  const vb = f.v0 + (f.v1 - f.v0) * 0.22;
+  quad([[-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]], [0, 1, 0], [[f.u0, vt], [f.u1, vt], [f.u1, f.v1], [f.u0, f.v1]]);
+  quad([[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]], [0, -1, 0], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, vb], [f.u0, vb]]);
+  return { positions: new Float32Array(P), normals: new Float32Array(N), uvs: new Float32Array(U), indices: new Uint32Array(I), box: true };
+}
+
 async function run(file) {
   if (running) return;
   running = true;
@@ -813,7 +844,63 @@ async function run360(files) {
     // hull instead, which keeps the asymmetry, and if even that is too thin to be a
     // shape, say so instead of showing a wrong model
     const res = quality === "fast" ? 48 : quality === "ultra" ? 80 : 64;
-    const fused = fc.fuseViews(usedViews, { resolution: res, extent: 1, atlasCols: 2 });
+    // a box is a box: carve the silhouettes and the steps show, fit the shape instead
+    const bboxOf = (mm) => {
+      let x0 = S; let x1 = -1; let y0 = -1; let y1 = -1; let n = 0;
+      for (let y = 0; y < S; y += 1) {
+        for (let x = 0; x < S; x += 1) {
+          if (!mm.m[y * S + x]) continue;
+          n += 1;
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y0 < 0) y0 = y;
+          y1 = y;
+        }
+      }
+      return x1 < x0 ? null : { x0, x1, y0, y1, n, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    };
+    const topBb = top ? bboxOf(top) : null;
+    const topRectFill = topBb ? topBb.n / (topBb.w * topBb.h) : 0;
+    const boxLike = !!topBb && topRectFill >= 0.85 && planCv >= 0.25;
+    if (window.__m360) { window.__m360.topRectFill = +topRectFill.toFixed(2); window.__m360.boxLike = boxLike; }
+    let fused = null;
+    let boxUV = null;
+    if (USE_PICK && boxLike) {
+      // front = the widest side view; side = the one closest to a right angle from it
+      const fr = usedViews.map((v, i) => ({ i, a: areaOf(v.mask) })).sort((p2, q2) => q2.a - p2.a)[0].i;
+      let si = -1; let sBest = 1e9;
+      for (let i = 0; i < usedViews.length; i += 1) {
+        if (i === fr) continue;
+        let d = Math.abs(usedViews[i].angle - usedViews[fr].angle) % (Math.PI * 2);
+        if (d > Math.PI) d = Math.PI * 2 - d;
+        const off = Math.abs(d - Math.PI / 2);
+        if (off < sBest) { sBest = off; si = i; }
+      }
+      const frBb = bboxOf({ m: usedViews[fr].mask });
+      const siBb = si >= 0 ? bboxOf({ m: usedViews[si].mask }) : null;
+      if (frBb) {
+        const W = frBb.w / S;
+        const H = frBb.h / S;
+        let D = siBb ? siBb.w / S : W * 0.55;
+        if (D < W * 0.3) D = W * 0.3;
+        const cellRect = (k, bb) => ({
+          u0: (k + bb.x0 / S) / 2, u1: (k + (bb.x1 + 1) / S) / 2,
+          v0: 1 - (bb.y1 + 1) / S, v1: 1 - bb.y0 / S,
+        });
+        boxUV = { front: fr, side: si, rectF: cellRect(0, frBb), rectS: cellRect(1, siBb || frBb) };
+        const bm = boxGeometry(W, H, D, boxUV.rectF, boxUV.rectS);
+        window.__m360.boxDims = [+W.toFixed(2), +H.toFixed(2), +D.toFixed(2)];
+        window.__m360.boxFront = fr;
+        window.__m360.boxSide = si;
+        mesh = bm;
+        window.__m360.method = "box";
+        window.__m360.hasHandle = false;
+        window.__m360.hullTris = bm.indices.length / 3;
+      }
+    }
+    if (!mesh) {
+    const fused0 = fc.fuseViews(usedViews, { resolution: res, extent: 1, atlasCols: 2 });
+    fused = fused0;
     const tris = fused.indices.length / 3;
     window.__m360.method = USE_DEPTH ? "hull-depth" : "hull";
     window.__m360.hasHandle = false;
@@ -881,6 +968,7 @@ async function run360(files) {
       mesh = { positions: P2, normals: N2, uvs: sm.uvs, indices: I2 };
     } else {
       mesh = { positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices };
+    }
     }
   } else {
   const bodyMesh = m360.latheBody({ m: profMask, w: S, h: S }, {
@@ -969,7 +1057,7 @@ async function run360(files) {
   const handleMesh = ((hasHandle && ringOk) || hEst) ? m360.mugHandle(bodyR, hEst || { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
   mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   }
-  mesh = m360.upright(mesh);
+  if (!mesh.box) mesh = m360.upright(mesh);
   window.__m360.tris = mesh.indices.length / 3;
   setStage(2, "done"); progress(72);
 
@@ -978,10 +1066,11 @@ async function run360(files) {
   // pointing at its own cell of a 2-column atlas, so the photo goes into that cell
   // at the same scale and offset the mask was normalised with; the uv then lands on
   // the real pixels. Anything missing keeps the neutral grey.
-  const isHull = window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
+  const isBox = !!(mesh && mesh.box);
+  const isHull = !isBox && window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
   const cell = quality === "fast" ? 256 : quality === "ultra" ? 512 : 384;
-  const cols = isHull ? 2 : 1;
-  const cellsN = isHull ? usedViews.length : 1;
+  const cols = isHull || isBox ? 2 : 1;
+  const cellsN = isHull ? usedViews.length : (isBox ? 2 : 1);
   const rows = Math.max(1, Math.ceil(cellsN / cols));
   const atlas = document.createElement("canvas");
   atlas.width = cell * cols;
@@ -994,7 +1083,11 @@ async function run360(files) {
     for (let k = 0; k < cellsN; k += 1) {
       // every cell holds the same photo: the uv picks a cell per face, and two
       // photos that do not line up to the pixel band the surface light/dark
-      const vi = isHull ? 0 : profIdx;
+      // the box picks its own front and side views; map them back to the norm index
+      const toNorm = (u) => (pickInfo.chosen && pickInfo.chosen[u] !== undefined ? pickInfo.chosen[u] : u);
+      const vi = isBox
+        ? (k === 0 ? toNorm(boxUV.front || 0) : toNorm(boxUV.side !== undefined && boxUV.side >= 0 ? boxUV.side : 0))
+        : (isHull ? 0 : profIdx);
       const ph = src[sideIdx[vi]];
       const st = norm[vi];
       if (!ph || !ph.canvas || !st || !st.cx) continue;
