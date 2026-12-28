@@ -636,7 +636,7 @@ export function latheBody(mask, opts = {}) {
       if (y > bot) bot = y;
     }
   }
-  if (hi < lo) return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), indices: [] };
+  if (hi < lo) return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), indices: new Uint32Array(0) };
   const cx = (lo + hi + 1) / 2;
   const rows = [];
   for (let y = top; y <= bot; y += 1) {
@@ -652,7 +652,7 @@ export function latheBody(mask, opts = {}) {
     const rpx = (maxx - minx + 1) / 2;
     rows.push({ y, r: rpx / Math.max(1, bot - top + 1) * extent });
   }
-  if (rows.length < 3) return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), indices: [] };
+  if (rows.length < 3) return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), indices: new Uint32Array(0) };
   // thin protrusions (a handle top, a reflection, a bit of background) would
   // revolve into a spike; keep only the rows that are actually body-wide
   const maxR = Math.max(...rows.map((r) => r.r));
@@ -769,7 +769,8 @@ export function latheBody(mask, opts = {}) {
     positions: new Float32Array(positions),
     normals,
     uvs: new Float32Array(uvs),
-    indices,
+    // writeGlb reads typedArray.buffer: a plain Array here breaks the export
+    indices: new Uint32Array(indices),
     radius: Math.max(...rows.map((r) => r.r)),
   };
 }
@@ -826,5 +827,5 @@ export function mugHandle(bodyRadius, opts = {}) {
     const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
     normals[i] /= l; normals[i + 1] /= l; normals[i + 2] /= l;
   }
-  return { positions: new Float32Array(positions), normals, uvs: new Float32Array(uvs), indices };
+  return { positions: new Float32Array(positions), normals, uvs: new Float32Array(uvs), indices: new Uint32Array(indices) };
 }
