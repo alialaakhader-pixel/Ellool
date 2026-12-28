@@ -347,11 +347,7 @@ async function run(file) {
       ms: performance.now() - started,
       mode: quality,
     };
-    // the cross-view agreement is the only confidence signal we have: below it the
-  // silhouette carving does not describe this object, so the shape is shown dimmed
-  // behind a plain warning instead of being presented as a result
-  showShapeWarning(confident ? null : "shape");
-  await showModel(url, glb, stats);
+    await showModel(url, glb, stats);
     await setModel(mesh, img.canvas, stats, glb);
     setStage(5, "done"); progress(100);
     await saveHistory(glb, thumb(img.canvas), file.name || "model", mesh, img.canvas.toDataURL("image/png"), stats);
@@ -502,6 +498,10 @@ async function run360(files) {
     ms: performance.now() - started,
     mode: quality,
   };
+  // the cross-view agreement is the only confidence signal there is: below it the
+  // silhouette does not describe this object, so the shape is dimmed behind a plain
+  // warning instead of being presented as a trustworthy result
+  showShapeWarning(confident ? null : "shape");
   await showModel(url, glb, stats);
   await setModel(mesh, atlas, stats, glb);
   setStage(5, "done"); progress(100);
