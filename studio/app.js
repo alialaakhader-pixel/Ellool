@@ -323,6 +323,80 @@ function writeGlb(mesh, pngBytes) {
 
 /* ---------- pipeline ---------- */
 let running = false;
+
+/* ---------- mask cleanup for the single-photo relief ---------- */
+// A cut-out that keeps only part of the object (a chair leg, a thin frame) turns
+// into a smeared sheet: keep the biggest connected blob, fill its holes, then grow
+// it back so the relief follows the whole object and not a fragment of it.
+function cleanMask(mask, w, h, grow) {
+  const n = w * h;
+  const stack = new Int32Array(n);
+  const seen = new Uint8Array(n);
+  let best = -1; let bestLen = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (!mask[i] || seen[i]) continue;
+    let sp = 0; stack[sp++] = i; seen[i] = 1; let len = 0;
+    while (sp) {
+      const p = stack[--sp]; len += 1;
+      const x = p % w; const y = (p - x) / w;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const q = ny * w + nx;
+          if (mask[q] && !seen[q]) { seen[q] = 1; stack[sp++] = q; }
+        }
+      }
+    }
+    if (len > bestLen) { bestLen = len; best = i; }
+  }
+  const out = new Uint8Array(n);
+  if (best >= 0) {
+    let sp = 0; stack[sp++] = best; out[best] = 1;
+    while (sp) {
+      const p = stack[--sp];
+      const x = p % w; const y = (p - x) / w;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const q = ny * w + nx;
+          if (mask[q] && !out[q]) { out[q] = 1; stack[sp++] = q; }
+        }
+      }
+    }
+  }
+  // holes inside the object become dents in the relief: flood the outside and
+  // anything the flood never reaches is a hole
+  const outside = new Uint8Array(n);
+  let sp = 0;
+  const push = (p) => { if (!out[p] && !outside[p]) { outside[p] = 1; stack[sp++] = p; } };
+  for (let x = 0; x < w; x += 1) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y += 1) { push(y * w); push(y * w + w - 1); }
+  while (sp) {
+    const p = stack[--sp];
+    const x = p % w; const y = (p - x) / w;
+    if (x > 0) push(p - 1);
+    if (x < w - 1) push(p + 1);
+    if (y > 0) push(p - w);
+    if (y < h - 1) push(p + w);
+  }
+  for (let i = 0; i < n; i += 1) if (!out[i] && !outside[i]) out[i] = 1;
+  let cur = out;
+  for (let r = 0; r < (grow || 0); r += 1) {
+    const nxt = Uint8Array.from(cur);
+    for (let y = 1; y < h - 1; y += 1) {
+      for (let x = 1; x < w - 1; x += 1) {
+        const i = y * w + x;
+        if (cur[i]) continue;
+        if (cur[i - 1] || cur[i + 1] || cur[i - w] || cur[i + w]) nxt[i] = 1;
+      }
+    }
+    cur = nxt;
+  }
+  return cur;
+}
+
 async function run(file) {
   if (running) return;
   running = true;
@@ -361,6 +435,7 @@ async function run(file) {
     let shape = data;
     try {
       mask = await cutMask(img.canvas, d.width, d.height);
+      mask = cleanMask(mask, d.width, d.height, Math.max(1, Math.round(d.width * 0.015)));
       shape = reliefField(data, mask, d.width, d.height, 0.16);
       let on = 0;
       for (let i = 0; i < mask.length; i += 1) if (mask[i]) on += 1;
@@ -1034,7 +1109,17 @@ function setModel(mesh, texCanvas, stats, blob) {
     v.scene.add(root);
     v.root = root;
     v.radius = sphere.radius || 0.6;
-    v.dist = v.radius * 2.7;
+    // fit the whole bounding box, not the bounding sphere: a tall mug kept its
+    // top and bottom outside the frame
+    const bbox = new THREE.Box3().setFromObject(obj);
+    const size = new THREE.Vector3();
+    bbox.getSize(size);
+    const maxDim = Math.max(size.x, size.y, size.z, 1e-3);
+    const vFov = (v.camera.fov * Math.PI) / 180;
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * (v.camera.aspect || 1));
+    const fitDist = (maxDim / 2) / Math.tan(Math.min(vFov, hFov) / 2);
+    v.dist = fitDist * 1.35;
+    v.fitDist = v.dist;
     v.yaw = 0.45;
     v.pitch = 0.1;
     v.camera.near = v.radius * 0.02;
@@ -1719,7 +1804,7 @@ $("rotBtn").onclick = () => {
 $("resetBtn").onclick = () => {
   if (!viewer) return;
   if (viewer.root) viewer.root.rotation.set(0, 0, 0);
-  viewer.yaw = 0.45; viewer.pitch = 0.1; viewer.dist = viewer.radius * 2.7;
+  viewer.yaw = 0.45; viewer.pitch = 0.1; viewer.dist = viewer.fitDist || viewer.radius * 2.7;
   viewer.camera.position.set(
     viewer.dist * Math.cos(viewer.pitch) * Math.sin(viewer.yaw),
     viewer.dist * Math.sin(viewer.pitch),
