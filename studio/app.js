@@ -1176,14 +1176,21 @@ async function run360(files) {
     // flat swatch for lid and base: the average colour inside the front silhouette
     let col3 = [200, 190, 178];
     try {
+      // average the object's own pixels, not a window that can land on the backdrop
       const ph = src[sideIdx[toNorm(boxUV.front)]];
-      const st = norm[toNorm(boxUV.front)];
+      const pm = ph.m;
       const cg = ph.canvas.getContext("2d");
-      const px0 = Math.max(0, Math.round(st.cx - 40)); const py0 = Math.max(0, Math.round(st.maxy - 60));
-      const dat = cg.getImageData(px0, py0, Math.min(80, ph.canvas.width - px0), Math.min(60, ph.canvas.height - py0)).data;
+      const dat = cg.getImageData(0, 0, ph.canvas.width, ph.canvas.height).data;
       let r = 0; let g2 = 0; let b2 = 0; let n2 = 0;
-      for (let i = 0; i < dat.length; i += 32) { if (dat[i + 3] < 200) continue; r += dat[i]; g2 += dat[i + 1]; b2 += dat[i + 2]; n2 += 1; }
-      if (n2 > 20) col3 = [Math.round(r / n2), Math.round(g2 / n2), Math.round(b2 / n2)];
+      for (let y = 0; y < ph.canvas.height; y += 3) {
+        for (let x = 0; x < ph.canvas.width; x += 3) {
+          if (!pm[y * ph.w + x]) continue;
+          const i = (y * ph.canvas.width + x) * 4;
+          if (dat[i + 3] < 200) continue;
+          r += dat[i]; g2 += dat[i + 1]; b2 += dat[i + 2]; n2 += 1;
+        }
+      }
+      if (n2 > 50) col3 = [Math.round(r / n2), Math.round(g2 / n2), Math.round(b2 / n2)];
     } catch (e) { /* keep the default */ }
     const c2 = 4 % cols; const r2 = Math.floor(4 / cols);
     ag.setTransform(1, 0, 0, 1, 0, 0);
