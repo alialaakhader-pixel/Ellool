@@ -1060,7 +1060,14 @@ $("file").onchange = (e) => {
   const list = Array.from(e.target.files || []);
   if (!list.length) return;
   // one photo: the single-image pipeline, untouched. Three or four: the 360 hull.
-  if (list.length > 1) run360(list).catch(() => run(list[0]));
+  if (list.length > 1) {
+    run360(list).catch((e) => {
+      // never swap the result silently: say what the 360 pass hit, then fall back
+      $("err").hidden = false;
+      $("err").textContent = "360: " + (e && e.message ? e.message : e);
+      run(list[0]);
+    });
+  }
   else run(list[0]);
 };
 const drop = $("drop");
