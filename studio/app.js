@@ -828,7 +828,8 @@ async function run360(files) {
       // the carve is a block of voxel steps: at an angle it reads as stripes. Taubin
       // smoothing keeps the volume and takes the steps out; the normals have to be
       // re-derived because the vertices moved.
-      const sm = m360.smoothMesh({ positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices }, { rounds: 10 });
+      const spikes = m360.despike({ positions: fused.positions, normals: fused.normals, uvs: fused.uvs, indices: fused.indices }, { rounds: 2 });
+      const sm = m360.smoothMesh(spikes, { rounds: 30, lambda: 0.6 });
       const P2 = sm.positions; const N2 = new Float32Array(P2.length); const I2 = sm.indices;
       for (let t = 0; t < I2.length; t += 3) {
         const ia = I2[t] * 3; const ib = I2[t + 1] * 3; const ic = I2[t + 2] * 3;
@@ -865,7 +866,49 @@ async function run360(files) {
   window.__m360.handleRatio = +(handleArea / Math.max(1, bodyArea)).toFixed(3);
   window.__m360.midSpread = +midSpread.toFixed(3);
   window.__m360.sideDominance = +sideDominance.toFixed(2);
-  const handleMesh = hasHandle ? m360.mugHandle(bodyR, { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
+  // the profile photo may be the angle the handle hides behind. Any other side
+  // silhouette that shows a blob hanging off the body is the handle, and its size
+  // in that photo sets the ring: no handle is invented when no view shows a gap.
+  let hEst = null;
+  if (!hasHandle) {
+    for (let i = 0; i < norm.length; i += 1) {
+      const sp2 = m360.splitHandle({ m: norm[i].m, w: S, h: S }) || {};
+      if (!sp2.handle) continue;
+      let ha = 0; let hl2 = 0; let hr2 = 0; let hx0 = S; let hx1 = -1; let hy0 = S; let hy1 = -1;
+      const cxh2 = sp2.cx === undefined ? S / 2 : sp2.cx;
+      for (let y = 0; y < S; y += 1) {
+        for (let x = 0; x < S; x += 1) {
+          if (!sp2.handle[y * S + x]) continue;
+          ha += 1;
+          if (x < cxh2) hl2 += 1; else hr2 += 1;
+          if (x < hx0) hx0 = x;
+          if (x > hx1) hx1 = x;
+          if (y < hy0) hy0 = y;
+          if (y > hy1) hy1 = y;
+        }
+      }
+      const ba = areaOfMask0(sp2.body || norm[i].m) || 1;
+      const dom = hl2 && hr2 ? Math.max(hl2, hr2) / Math.min(hl2, hr2) : 99;
+      if (ha < ba * 0.02 || dom < 2.5 || hx1 < hx0 || hy1 < hy0) continue;
+      let by0 = -1; let by1 = -1;
+      for (let y = 0; y < S; y += 1) {
+        for (let x = 0; x < S; x += 1) {
+          if ((sp2.body || norm[i].m)[y * S + x]) { if (by0 < 0) by0 = y; by1 = y; break; }
+        }
+      }
+      const bodyH = Math.max(1, by1 - by0);
+      hEst = {
+        rx: Math.min(0.24, Math.max(0.11, ((hx1 - hx0) / S) * 0.6)),
+        ry: Math.min(0.46, Math.max(0.18, ((hy1 - hy0) / bodyH) * 0.5)),
+        tube: 0.04,
+        overlap: 0.035,
+        view: i,
+      };
+      break;
+    }
+  }
+  window.__m360.handleEstimated = !!hEst;
+  const handleMesh = (hasHandle || hEst) ? m360.mugHandle(bodyR, hEst || { rx: 0.17, ry: 0.34, tube: 0.04, overlap: 0.035 }) : null;
   mesh = handleMesh ? m360.appendGeometry(bodyMesh, handleMesh) : bodyMesh;
   }
   mesh = m360.upright(mesh);
