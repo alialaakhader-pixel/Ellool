@@ -1085,12 +1085,12 @@ async function run360(files) {
   ag.fillStyle = "#c8cbd0";
   ag.fillRect(0, 0, atlas.width, atlas.height);
   let textured = 0;
+  const toNorm = (u) => (pickInfo.chosen && pickInfo.chosen[u] !== undefined ? pickInfo.chosen[u] : u);
   try {
     for (let k = 0; k < cellsN; k += 1) {
       // every cell holds the same photo: the uv picks a cell per face, and two
       // photos that do not line up to the pixel band the surface light/dark
       // the box picks its own front and side views; map them back to the norm index
-      const toNorm = (u) => (pickInfo.chosen && pickInfo.chosen[u] !== undefined ? pickInfo.chosen[u] : u);
       const vi = isBox
         ? (k === 0 ? toNorm(boxUV.front || 0) : toNorm(boxUV.side !== undefined && boxUV.side >= 0 ? boxUV.side : 0))
         : (isHull ? 0 : profIdx);
