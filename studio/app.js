@@ -553,7 +553,8 @@ async function run360(files) {
   let usedViews = views;
   const pickInfo = {};
   if (USE_PICK && views.length > 1) {
-    const order = views.map((v, i) => ({ i, a: areaOf(v.mask) })).sort((p2, q2) => q2.a - p2.a).map((o) => o.i);
+    const rawArea = (m) => { let c = 0; for (let i = 0; i < m.length; i += 1) c += m[i] ? 1 : 0; return c; };
+    const order = views.map((v, i) => ({ i, a: rawArea(v.mask) })).sort((p2, q2) => q2.a - p2.a).map((o) => o.i);
     const keep = [order[0]];
     for (const idx of order.slice(1)) {
       if (keep.length >= 4) break;
