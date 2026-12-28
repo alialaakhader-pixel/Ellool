@@ -403,42 +403,36 @@ async function run360(files) {
   const m360 = await import("./m360.js?v=" + BUILD);
   const fc = await import("./fuse-core.js?v=" + BUILD);
   const S = 160;
-  // the photo taken from above is the squarest silhouette; the rest are side views
-  let topIdx = -1, bestAr = 1e9;
-  src.forEach((s, i) => {
-    let minx = s.w, maxx = -1, miny = s.h, maxy = -1;
-    for (let y = 0; y < s.h; y += 1) {
-      for (let x = 0; x < s.w; x += 1) {
-        if (!s.m[y * s.w + x]) continue;
-        if (x < minx) minx = x; if (x > maxx) maxx = x;
-        if (y < miny) miny = y; if (y > maxy) maxy = y;
-      }
-    }
-    if (maxx < minx) return;
-    const ar = (maxx - minx + 1) / (maxy - miny + 1);
-    const d = Math.abs(ar - 1);
-    if (d < bestAr) { bestAr = d; topIdx = i; }
-  });
-  const sideSrc = src.filter((_, i) => i !== topIdx);
-  if (sideSrc.length < 2) throw new Error("need at least two side photos");
-  const norm = m360.normalizeShared(sideSrc.map((s) => ({ m: s.m, w: s.w, h: s.h })), S);
-  const top = topIdx >= 0 ? m360.normalizeMask(src[topIdx], S, "width") : null;
-  const cal = m360.calibrateAngles(norm, top, { R: 40, coarse: 12, refine: 6 });
+  // which photo is the one taken from above is a guess; try every candidate as
+  // the plan constraint and keep the one the side views agree with best
+  let best = { score: -1 };
+  for (let cand = 0; cand < src.length; cand += 1) {
+    const others = src.filter((_, i) => i !== cand);
+    if (others.length < 2) continue;
+    const nrm = m360.normalizeShared(others.map((o) => ({ m: o.m, w: o.w, h: o.h })), S);
+    const tp = m360.normalizeMask(src[cand], S, "width");
+    const c = m360.calibrateAngles(nrm, tp, { R: 40, coarse: 12, refine: 6 });
+    if (c.score > best.score) best = { score: c.score, cand, nrm, tp, cal: c };
+  }
+  if (!best.nrm) throw new Error("need at least two side photos");
+  const norm = best.nrm;
+  const top = best.tp;
+  const cal = best.cal;
+  const topIdx = best.cand;
+  const flatDepth = new Uint8Array(S * S).fill(128);
+  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: flatDepth, angle: cal.angles[i] }));
   // visible proof of what actually went into the hull: one entry per photo
   const areaOf = (mm) => { let c = 0; for (let i = 0; i < mm.m.length; i += 1) c += mm.m[i] ? 1 : 0; return c; };
   window.__m360 = {
     build: BUILD,
     photos: prepped.length,
     topIdx,
+    topScore: best.score,
     sideViews: norm.length,
     areas: norm.map(areaOf),
     topArea: top ? areaOf(top) : 0,
     angles: cal.angles.map((a) => Math.round((a * 180) / Math.PI)),
   };
-  const flatDepth = new Uint8Array(S * S).fill(128);
-  const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, depth: flatDepth, angle: cal.angles[i] }));
-  // the carve grid sets how smooth the body can ever be; a coarse grid reads as
-  // stacked bands no smoothing can hide
   const R = quality === "realistic" ? 128 : quality === "fast" ? 64 : 80;
   let solid = m360.carveMug(views, R, 1, top, { votes: 99, reach: 0 });
   solid = m360.largestComponent(solid, R);
