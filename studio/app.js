@@ -870,7 +870,7 @@ async function run360(files) {
     const boxLike = planCv >= 0.25 && (topRectFill >= 0.85 || frFill >= 0.88);
     if (window.__m360) { window.__m360.topRectFill = +topRectFill.toFixed(2); window.__m360.sideFill = +frFill.toFixed(2); window.__m360.boxLike = boxLike; }
     let fused = null;
-    if (USE_PICK && boxLike) {
+    if (boxLike) {
       // front = the widest side view; side = the one closest to a right angle from it
       const fr = frPick;
       let si = -1; let sBest = 1e9;
