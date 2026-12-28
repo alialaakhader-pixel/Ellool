@@ -452,11 +452,10 @@ async function run360(files) {
   });
   if (!bodyMesh.indices.length) throw new Error("profile too thin to revolve");
   const bodyR = bodyMesh.radius || 0.24;
-  const hp = m360.handleParams([{ mask: norm[profIdx].m, w: S, h: S, angle: 0 }], null, 1);
-  hp.bodyRadius = bodyR;
-  hp.reach = Math.max(hp.reach, 0.1);
-  hp.spanY = 0.5;
-  let mesh = m360.appendGeometry(bodyMesh, m360.torusGeometry(hp));
+  // the handle is its own piece: a vertical ring standing at the body's side,
+  // overlapping the wall so the two read as one object
+  const handleMesh = m360.mugHandle(bodyR, { major: 0.14, tube: 0.034, overlap: 0.6 });
+  let mesh = m360.appendGeometry(bodyMesh, handleMesh);
   mesh = m360.upright(mesh);
   window.__m360.tris = mesh.indices.length / 3;
   setStage(2, "done"); progress(72);

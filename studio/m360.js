@@ -729,3 +729,50 @@ export function latheBody(mask, opts = {}) {
     radius: Math.max(...rows.map((r) => r.r)),
   };
 }
+
+// A mug handle built directly: a vertical ring standing in the XY plane at the
+// body's side, overlapping the wall slightly so it reads as one piece. The
+// generic torus helper guesses its plane from a footprint and kept coming out
+// edge-on or sunk into the body.
+export function mugHandle(bodyRadius, opts = {}) {
+  const major = opts.major === undefined ? 0.14 : opts.major;
+  const tube = opts.tube === undefined ? 0.035 : opts.tube;
+  const seg = opts.seg || 48;
+  const tubeSeg = opts.tubeSeg || 12;
+  const cx = bodyRadius + major * (opts.overlap === undefined ? 0.72 : opts.overlap);
+  const cy = opts.centerY === undefined ? 0.02 : opts.centerY;
+  const positions = [], uvs = [], indices = [];
+  for (let i = 0; i <= seg; i += 1) {
+    const u = (i / seg) * Math.PI * 2;
+    const cu = Math.cos(u), su = Math.sin(u);
+    for (let j = 0; j <= tubeSeg; j += 1) {
+      const v = (j / tubeSeg) * Math.PI * 2;
+      const cv = Math.cos(v), sv = Math.sin(v);
+      // radial direction inside the ring plane, and the ring's normal (Z)
+      positions.push(cx + (major + tube * cv) * cu, cy + (major + tube * cv) * su, tube * sv);
+      uvs.push(i / seg, j / tubeSeg);
+    }
+  }
+  const per = tubeSeg + 1;
+  for (let i = 0; i < seg; i += 1) {
+    for (let j = 0; j < tubeSeg; j += 1) {
+      const a = i * per + j, b = i * per + j + 1, c = (i + 1) * per + j + 1, d = (i + 1) * per + j;
+      indices.push(a, d, c, a, c, b);
+    }
+  }
+  const normals = new Float32Array(positions.length);
+  for (let i = 0; i < indices.length; i += 3) {
+    const ia = indices[i] * 3, ib = indices[i + 1] * 3, ic = indices[i + 2] * 3;
+    const e1x = positions[ib] - positions[ia], e1y = positions[ib + 1] - positions[ia + 1], e1z = positions[ib + 2] - positions[ia + 2];
+    const e2x = positions[ic] - positions[ia], e2y = positions[ic + 1] - positions[ia + 1], e2z = positions[ic + 2] - positions[ia + 2];
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    normals[ia] += nx; normals[ia + 1] += ny; normals[ia + 2] += nz;
+    normals[ib] += nx; normals[ib + 1] += ny; normals[ib + 2] += nz;
+    normals[ic] += nx; normals[ic + 1] += ny; normals[ic + 2] += nz;
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    normals[i] /= l; normals[i + 1] /= l; normals[i + 2] /= l;
+  }
+  return { positions: new Float32Array(positions), normals, uvs: new Float32Array(uvs), indices };
+}
