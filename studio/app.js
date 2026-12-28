@@ -24,7 +24,7 @@ const I18N = {
     cropAuto: "تلقائي",
     cropSkip: "من غير قص",
     cropDone: "كمّل",
-    multiNote: "لأجسام بسيطة زي الكوباية والمزهرية والبرطمان. لو جسمك غير كده، استخدم صورة واحدة.",
+    multiNote: "لأجسام بسيطة زي الكوباية والمزهرية والبرطمان. لو جسمك غير كده، استخدم صورة واحدة. تقدر تبعت لحد ٨ صور — أي زيادة عن ٨ بتترمي.",
     pick: "اختار صورة",
     q1: "سريع", q2: "متوازن", q3: "واقعي",
     hist: "آخر اللي عملته",
@@ -60,7 +60,7 @@ const I18N = {
     cropAuto: "Auto",
     cropSkip: "No crop",
     cropDone: "Continue",
-    multiNote: "For simple objects like a mug, a vase or a jar. If your object is not one of those, use a single photo.",
+    multiNote: "For simple objects like a mug, a vase or a jar. If your object is not one of those, use a single photo. Up to 8 photos — anything past 8 is ignored.",
     pick: "Choose photo",
     q1: "Fast", q2: "Balanced", q3: "Ultra",
     hist: "Recent",
@@ -88,6 +88,7 @@ const I18N = {
 
 // prototype switch: ?depth=1 fuses real depth maps instead of silhouettes alone
 const USE_DEPTH = new URLSearchParams(location.search).has("depth");
+const MAX_PHOTOS = 8;
 let depthPipe = null;
 async function depthOf(dataUrl) {
   const mod = await import(CDN);
@@ -440,7 +441,7 @@ async function run360(files) {
 
   setStage(0, "run");
   const prepped = [];
-  for (const f of files.slice(0, 4)) {
+  for (const f of files.slice(0, MAX_PHOTOS)) {
     const file = await maybeConvertHeic(f);
     prepped.push(await prepare(file));
   }
@@ -532,6 +533,7 @@ async function run360(files) {
   window.__m360 = {
     build: BUILD,
     photos: prepped.length,
+    dropped: Math.max(0, files.length - prepped.length),
     topIdx,
     topScore: best.score,
     sideViews: norm.length,
