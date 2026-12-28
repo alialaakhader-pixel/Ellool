@@ -913,12 +913,32 @@ async function run360(files) {
   }
   if (window.__m360) window.__m360.textured = textured;
   if (!isHull && mesh.uvs) {
-    // the lathe runs u around the circumference and v down the profile, the atlas
-    // cell holds the photo; keep the body on the object and flip v for the texture
+    // u used to be stretched across the whole photo, background included, which is
+    // where the long streaks came from. Wrap it around the object instead: at each
+    // height, the front of the body samples the middle of that row's silhouette and
+    // the sides sample its edges.
     const U = mesh.uvs;
-    for (let i = 0; i < U.length; i += 2) {
-      U[i] = 0.14 + 0.72 * U[i];
-      U[i + 1] = 1 - U[i + 1];
+    const P = mesh.positions;
+    const span = new Array(S);
+    for (let y = 0; y < S; y += 1) {
+      let lo = -1; let hi = -1;
+      for (let x = 0; x < S; x += 1) if (profMask[y * S + x]) { if (lo < 0) lo = x; hi = x; }
+      span[y] = lo < 0 ? null : [lo, hi];
+    }
+    let lastSpan = [0, S - 1];
+    for (let y = 0; y < S; y += 1) {
+      if (span[y]) lastSpan = span[y];
+      else span[y] = lastSpan;
+    }
+    for (let i = 0, j = 0; i < U.length; i += 2, j += 3) {
+      const v = U[i + 1];
+      const r = Math.min(S - 1, Math.max(0, Math.round(v * (S - 1))));
+      const sp = span[r];
+      const mid = (sp[0] + sp[1]) / 2 / S;
+      const half = Math.max(1, (sp[1] - sp[0]) / 2) / S;
+      const th = Math.atan2(P[j + 2], P[j]);
+      U[i] = Math.min(1, Math.max(0, mid + Math.sin(th) * half));
+      U[i + 1] = 1 - v;
     }
   }
   const tex = await textureBlob(atlas, cfg.tex || 1024);
