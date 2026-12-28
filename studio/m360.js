@@ -429,8 +429,13 @@ export function handleParamsFromTop(top, extent = 1) {
 // toward their neighbours. This removes the staircase bands from the voxel carve
 // without rounding off the outline the photos agree on.
 export function smoothMesh(mesh, opts = {}) {
-  const iterations = opts.iterations === undefined ? 2 : opts.iterations;
-  const factor = opts.factor === undefined ? 0.45 : opts.factor;
+  // Taubin smoothing (lambda / mu alternating): removes the staircase bands from
+  // the voxel carve without the volume loss plain Laplacian gives. Vertices on an
+  // open boundary (an edge used by only one triangle) stay put so the silhouette
+  // the photos agree on is not rounded away.
+  const rounds = opts.rounds === undefined ? 6 : opts.rounds;
+  const lambda = opts.lambda === undefined ? 0.5 : opts.lambda;
+  const mu = opts.mu === undefined ? -0.53 : opts.mu;
   const pos = Float32Array.from(mesh.positions);
   const idx = mesh.indices;
   const n = pos.length / 3;
@@ -438,37 +443,41 @@ export function smoothMesh(mesh, opts = {}) {
   const neighbours = Array.from({ length: n }, () => []);
   const seen = new Set();
   for (let i = 0; i < idx.length; i += 3) {
-    const tri = [idx[i], idx[i + 1], idx[i + 2]];
+    const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+    const tri = [a, b, c];
     for (let e = 0; e < 3; e += 1) {
-      const a = tri[e];
-      const b = tri[(e + 1) % 3];
-      const key = a < b ? a * n + b : b * n + a;
+      const u = tri[e], v = tri[(e + 1) % 3];
+      const key = u < v ? u * n + v : v * n + u;
       if (seen.has(key)) continue;
       seen.add(key);
-      edgeCount[a] += 1;
-      edgeCount[b] += 1;
-      neighbours[a].push(b);
-      neighbours[b].push(a);
+      edgeCount[u] += 1;
+      edgeCount[v] += 1;
+      neighbours[u].push(v);
+      neighbours[v].push(u);
     }
   }
   const fixed = new Uint8Array(n);
   for (let i = 0; i < n; i += 1) if (edgeCount[i] === 1) fixed[i] = 1;
-  for (let it = 0; it < iterations; it += 1) {
+  const pass = (factor) => {
     const next = Float32Array.from(pos);
     for (let i = 0; i < n; i += 1) {
-      if (fixed[i] || !neighbours[i].length) continue;
+      if (fixed[i]) continue;
+      const nb = neighbours[i];
+      if (!nb.length) continue;
       let sx = 0, sy = 0, sz = 0;
-      for (const j of neighbours[i]) {
+      for (let k = 0; k < nb.length; k += 1) {
+        const j = nb[k];
         sx += pos[j * 3]; sy += pos[j * 3 + 1]; sz += pos[j * 3 + 2];
       }
-      const k = neighbours[i].length;
+      const inv = 1 / nb.length;
       const i3 = i * 3;
-      next[i3] = pos[i3] + ((sx / k) - pos[i3]) * factor;
-      next[i3 + 1] = pos[i3 + 1] + ((sy / k) - pos[i3 + 1]) * factor;
-      next[i3 + 2] = pos[i3 + 2] + ((sz / k) - pos[i3 + 2]) * factor;
+      next[i3] = pos[i3] + ((sx * inv) - pos[i3]) * factor;
+      next[i3 + 1] = pos[i3 + 1] + ((sy * inv) - pos[i3 + 1]) * factor;
+      next[i3 + 2] = pos[i3 + 2] + ((sz * inv) - pos[i3 + 2]) * factor;
     }
     pos.set(next);
-  }
+  };
+  for (let r = 0; r < rounds; r += 1) { pass(lambda); pass(mu); }
   return { positions: pos, normals: mesh.normals, uvs: mesh.uvs, indices: mesh.indices };
 }
 
@@ -506,4 +515,99 @@ export function upright(mesh) {
     out[i + 2] -= cz;
   }
   return { positions: out, normals: mesh.normals, uvs: mesh.uvs, indices: mesh.indices };
+}
+
+// Carving leaves a few floating slivers around the rim. Keep only the biggest
+// connected blob of solid voxels so nothing detached survives into the mesh.
+export function largestComponent(solid, R) {
+  const seen = new Uint8Array(R * R * R);
+  const stack = new Int32Array(R * R * R);
+  let best = -1, bestSize = 0;
+  for (let s = 0; s < solid.length; s += 1) {
+    if (!solid[s] || seen[s]) continue;
+    let top = 0, size = 0;
+    stack[top++] = s; seen[s] = 1;
+    const members = [];
+    while (top) {
+      const v = stack[--top];
+      members.push(v); size += 1;
+      const z = (v / (R * R)) | 0, rem = v - z * R * R, y = (rem / R) | 0, x = rem - y * R;
+      const push = (nx, ny, nz) => {
+        if (nx < 0 || ny < 0 || nz < 0 || nx >= R || ny >= R || nz >= R) return;
+        const ni = (nz * R + ny) * R + nx;
+        if (!solid[ni] || seen[ni]) return;
+        seen[ni] = 1; stack[top++] = ni;
+      };
+      push(x + 1, y, z); push(x - 1, y, z);
+      push(x, y + 1, z); push(x, y - 1, z);
+      push(x, y, z + 1); push(x, y, z - 1);
+    }
+    if (size > bestSize) { bestSize = size; best = s; }
+    if (size < bestSize) for (const v of members) if (v !== best) { /* keep, decided later */ }
+  }
+  // second pass: mark everything not in the biggest blob as empty
+  const out = new Uint8Array(solid.length);
+  if (best < 0) return solid;
+  const seen2 = new Uint8Array(R * R * R);
+  let top = 0;
+  stack[top++] = best; seen2[best] = 1;
+  while (top) {
+    const v = stack[--top];
+    out[v] = 1;
+    const z = (v / (R * R)) | 0, rem = v - z * R * R, y = (rem / R) | 0, x = rem - y * R;
+    const push = (nx, ny, nz) => {
+      if (nx < 0 || ny < 0 || nz < 0 || nx >= R || ny >= R || nz >= R) return;
+      const ni = (nz * R + ny) * R + nx;
+      if (!solid[ni] || seen2[ni]) return;
+      seen2[ni] = 1; stack[top++] = ni;
+    };
+    push(x + 1, y, z); push(x - 1, y, z);
+    push(x, y + 1, z); push(x, y - 1, z);
+    push(x, y, z + 1); push(x, y, z - 1);
+  }
+  return out;
+}
+
+// A few voxel corners survive as thin fins or spikes (usually at the rim). Any
+// vertex that sits far outside its neighbours' average is pulled back onto it.
+export function despike(mesh, opts = {}) {
+  const rounds = opts.rounds === undefined ? 3 : opts.rounds;
+  const pos = Float32Array.from(mesh.positions);
+  const idx = mesh.indices;
+  const n = pos.length / 3;
+  const neighbours = Array.from({ length: n }, () => []);
+  const seen = new Set();
+  let edgeSum = 0, edgeN = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const tri = [idx[i], idx[i + 1], idx[i + 2]];
+    for (let e = 0; e < 3; e += 1) {
+      const u = tri[e], v = tri[(e + 1) % 3];
+      const key = u < v ? u * n + v : v * n + u;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      neighbours[u].push(v);
+      neighbours[v].push(u);
+      const d = Math.hypot(pos[u * 3] - pos[v * 3], pos[u * 3 + 1] - pos[v * 3 + 1], pos[u * 3 + 2] - pos[v * 3 + 2]);
+      edgeSum += d; edgeN += 1;
+    }
+  }
+  const meanEdge = edgeN ? edgeSum / edgeN : 0.01;
+  const limit = meanEdge * (opts.limit === undefined ? 2.2 : opts.limit);
+  for (let r = 0; r < rounds; r += 1) {
+    const next = Float32Array.from(pos);
+    for (let i = 0; i < n; i += 1) {
+      const nb = neighbours[i];
+      if (nb.length < 2) continue;
+      let sx = 0, sy = 0, sz = 0;
+      for (const j of nb) { sx += pos[j * 3]; sy += pos[j * 3 + 1]; sz += pos[j * 3 + 2]; }
+      const inv = 1 / nb.length;
+      const mx = sx * inv, my = sy * inv, mz = sz * inv;
+      const d = Math.hypot(pos[i * 3] - mx, pos[i * 3 + 1] - my, pos[i * 3 + 2] - mz);
+      if (d > limit) {
+        next[i * 3] = mx; next[i * 3 + 1] = my; next[i * 3 + 2] = mz;
+      }
+    }
+    pos.set(next);
+  }
+  return { positions: pos, normals: mesh.normals, uvs: mesh.uvs, indices: mesh.indices };
 }

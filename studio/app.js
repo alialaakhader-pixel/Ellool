@@ -421,10 +421,14 @@ async function run360(files) {
   const top = topIdx >= 0 ? m360.normalizeMask(src[topIdx], S, "width") : null;
   const cal = m360.calibrateAngles(norm, top, { R: 40, coarse: 12, refine: 6 });
   const views = norm.map((mm, i) => ({ mask: mm.m, w: S, h: S, angle: cal.angles[i] }));
-  const R = 64;
-  const solid = m360.carveMug(views, R, 1, top, { votes: 99, reach: 0 });
+  // the carve grid sets how smooth the body can ever be; a coarse grid reads as
+  // stacked bands no smoothing can hide
+  const R = quality === "realistic" ? 128 : quality === "fast" ? 64 : 80;
+  let solid = m360.carveMug(views, R, 1, top, { votes: 99, reach: 0 });
+  solid = m360.largestComponent(solid, R);
   let bodyMesh = fc.fuseViews(views, { resolution: R, extent: 1, tolerance: 5, solid });
-  bodyMesh = m360.smoothMesh(bodyMesh, { iterations: 2, factor: 0.45 });
+  bodyMesh = m360.smoothMesh(bodyMesh, { rounds: 8, lambda: 0.5, mu: -0.53 });
+  bodyMesh = m360.despike(bodyMesh, { rounds: 3 });
   const hp = m360.handleParamsFromTop(top, 1);
   let bodyR = 0;
   for (let z = 0; z < R; z += 1) {
