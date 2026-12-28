@@ -959,7 +959,9 @@ async function run360(files) {
     if (y0 < 0 || x1 < x0) return 0;
     return (y1 - y0 + 1) / (x1 - x0 + 1);
   })();
-  const ringOk = bodyAspect >= 0.85 && planCv <= 0.18;
+  // a real handle is a small fraction of the body. A jar with a lid and a neck can
+  // split into a "handle" as big as the body, and that ring is nonsense.
+  const ringOk = bodyAspect >= 0.85 && planCv <= 0.18 && handleArea0 <= bodyArea0 * 0.4;
   if (!ringOk) hEst = null;
   window.__m360.bodyAspect = +bodyAspect.toFixed(2);
   window.__m360.ringOk = ringOk;
