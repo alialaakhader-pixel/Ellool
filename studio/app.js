@@ -702,6 +702,13 @@ async function run360(files) {
   }
   if (!prepped.length) throw new Error("read");
   if (window.__m360) window.__m360.unreadable = unreadable;
+  try {
+    const items = prepped.map((p2) => ({ used: true, url: thumb(p2.canvas) }));
+    for (let i = 0; i < unreadable; i += 1) items.push({ used: false, reason: lang === "ar" ? "فشلت في الفك" : "could not read" });
+    for (let i = MAX_PHOTOS; i < files.length; i += 1) items.push({ used: false, reason: lang === "ar" ? "زيادة عن ٨" : "over 8" });
+    renderUsedStrip(items);
+    if (window.__m360) window.__m360.usedOf = prepped.length + "/" + files.length;
+  } catch (e) { /* the strip is a proof, never a blocker */ }
   setStage(0, "done"); progress(18);
 
   setStage(1, "run");
@@ -2306,6 +2313,30 @@ const takeFiles = async (e) => {
 $("file").onchange = takeFiles;
 if ($("cam")) $("cam").onchange = takeFiles;
 if ($("camBtn")) $("camBtn").onclick = () => $("cam").click();
+function renderUsedStrip(list) {
+  const box = $("usedStrip");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!list || !list.length) { box.hidden = true; return; }
+  const used = list.filter((x) => x.used).length;
+  const line = document.createElement("p");
+  line.className = "usedline";
+  line.textContent = lang === "ar" ? ("استخدمت " + used + " من " + list.length + " صورة") : ("used " + used + " of " + list.length + " photos");
+  box.appendChild(line);
+  const row = document.createElement("div");
+  row.className = "usedrow";
+  list.forEach((it) => {
+    const cell = document.createElement("figure");
+    cell.className = "usedcell" + (it.used ? "" : " off");
+    if (it.url) { const im = document.createElement("img"); im.src = it.url; im.alt = ""; cell.appendChild(im); }
+    const cap = document.createElement("figcaption");
+    cap.textContent = it.used ? (lang === "ar" ? "مستخدمة" : "used") : (it.reason || (lang === "ar" ? "متشالة" : "dropped"));
+    cell.appendChild(cap);
+    row.appendChild(cell);
+  });
+  box.appendChild(row);
+  box.hidden = false;
+}
 function startPipeline(picked) {
   const list = picked;
   if (!list.length) return;
