@@ -1115,9 +1115,11 @@ async function run360(files) {
     const rectOf = (k, bb, vi) => {
       const st = norm[toNorm(vi)];
       if (!st || !st.cx) return { u0: (k % cols) / cols, u1: ((k % cols) + 1) / cols, v0: 1 - (Math.floor(k / cols) + 1) / rows, v1: 1 - Math.floor(k / cols) / rows };
-      const sc = (cell * st.scale) / S;
-      const ox = (k % cols) * cell + cell * (0.5 - (st.cx * st.scale) / S);
-      const oy = Math.floor(k / cols) * cell + cell * ((S - 1) / S - (st.maxy * st.scale) / S);
+      // the normalized mask is already in S space and the atlas draws it one for
+      // one, so the silhouette bbox maps straight onto the cell
+      const sc = cell / S;
+      const ox = (k % cols) * cell;
+      const oy = Math.floor(k / cols) * cell;
       const x0 = Math.max(0, ox + bb.x0 * sc); const x1 = Math.min(atlas.width, ox + (bb.x1 + 1) * sc);
       const y0 = Math.max(0, oy + bb.y0 * sc); const y1 = Math.min(atlas.height, oy + (bb.y1 + 1) * sc);
       if (x1 - x0 < 4 || y1 - y0 < 4) return { u0: (k % cols) / cols, u1: ((k % cols) + 1) / cols, v0: 1 - (Math.floor(k / cols) + 1) / rows, v1: 1 - Math.floor(k / cols) / rows };
