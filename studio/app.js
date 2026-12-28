@@ -404,7 +404,7 @@ function cleanMask(mask, w, h, grow) {
 /* ---------- a real box for box-shaped objects ---------- */
 // A carved hull of two photos is a sheet with steps. When the plan silhouette is a
 // rectangle, the object is a box: fit one, and put a photo on each of its faces.
-function boxGeometry(W, H, D, rectF, rectS) {
+function boxGeometry(W, H, D, rectF, rectS, rectT) {
   const hw = W / 2; const hh = H / 2; const hd = D / 2;
   const P = []; const N = []; const U = []; const I = [];
   const quad = (c, n, uv) => {
@@ -416,18 +416,17 @@ function boxGeometry(W, H, D, rectF, rectS) {
     }
     I.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  const f = rectF; const s = rectS;
+  const f = rectF; const s = rectS; const t = rectT || rectF;
   // front (+z) and back (-z) carry the front photo
   quad([[-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]], [0, 0, 1], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, f.v1], [f.u0, f.v1]]);
-  quad([[hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd]], [0, 0, -1], [[f.u1, f.v0], [f.u0, f.v0], [f.u0, f.v1], [f.u1, f.v1]]);
+  quad([[hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd]], [0, 0, -1], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, f.v1], [f.u0, f.v1]]);
   // the sides carry the side photo
   quad([[hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]], [1, 0, 0], [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]]);
   quad([[-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]], [-1, 0, 0], [[s.u1, s.v0], [s.u0, s.v0], [s.u0, s.v1], [s.u1, s.v1]]);
-  // lid and base take the top strip of the front photo
-  const vt = f.v1 - (f.v1 - f.v0) * 0.22;
-  const vb = f.v0 + (f.v1 - f.v0) * 0.22;
-  quad([[-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]], [0, 1, 0], [[f.u0, vt], [f.u1, vt], [f.u1, f.v1], [f.u0, f.v1]]);
-  quad([[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]], [0, -1, 0], [[f.u0, f.v0], [f.u1, f.v0], [f.u1, vb], [f.u0, vb]]);
+  // lid and base take a flat swatch of the object's own colour: a strip of the
+  // photo carried the background and drew a dark line along the fold
+  quad([[-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]], [0, 1, 0], [[t.u0, t.v0], [t.u1, t.v0], [t.u1, t.v1], [t.u0, t.v1]]);
+  quad([[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]], [0, -1, 0], [[t.u0, t.v0], [t.u1, t.v0], [t.u1, t.v1], [t.u0, t.v1]]);
   return { positions: new Float32Array(P), normals: new Float32Array(N), uvs: new Float32Array(U), indices: new Uint32Array(I), box: true };
 }
 
@@ -1076,7 +1075,7 @@ async function run360(files) {
   const isHull = !isBox && window.__m360 && (window.__m360.method === "hull" || window.__m360.method === "hull-depth");
   const cell = quality === "fast" ? 256 : quality === "ultra" ? 512 : 384;
   const cols = isHull || isBox ? 2 : 1;
-  const cellsN = isHull ? usedViews.length : (isBox ? 2 : 1);
+  const cellsN = isHull ? usedViews.length : (isBox ? 3 : 1);
   const rows = Math.max(1, Math.ceil(cellsN / cols));
   const atlas = document.createElement("canvas");
   atlas.width = cell * cols;
@@ -1091,6 +1090,7 @@ async function run360(files) {
       // every cell holds the same photo: the uv picks a cell per face, and two
       // photos that do not line up to the pixel band the surface light/dark
       // the box picks its own front and side views; map them back to the norm index
+      if (isBox && k === 2) continue;
       const vi = isBox
         ? (k === 0 ? toNorm(boxUV.front || 0) : toNorm(boxUV.side !== undefined && boxUV.side >= 0 ? boxUV.side : 0))
         : (isHull ? 0 : profIdx);
@@ -1110,6 +1110,44 @@ async function run360(files) {
     ag.fillStyle = "#c8cbd0";
     ag.fillRect(0, 0, atlas.width, atlas.height);
     textured = 0;
+  }
+  if (isBox && boxUV && boxUV.bbF) {
+    const rectOf = (k, bb, vi) => {
+      const st = norm[toNorm(vi)];
+      if (!st || !st.cx) return { u0: (k % cols) / cols, u1: ((k % cols) + 1) / cols, v0: 1 - (Math.floor(k / cols) + 1) / rows, v1: 1 - Math.floor(k / cols) / rows };
+      const sc = (cell * st.scale) / S;
+      const ox = (k % cols) * cell + cell * (0.5 - (st.cx * st.scale) / S);
+      const oy = Math.floor(k / cols) * cell + cell * ((S - 1) / S - (st.maxy * st.scale) / S);
+      const x0 = Math.max(0, ox + bb.x0 * sc); const x1 = Math.min(atlas.width, ox + (bb.x1 + 1) * sc);
+      const y0 = Math.max(0, oy + bb.y0 * sc); const y1 = Math.min(atlas.height, oy + (bb.y1 + 1) * sc);
+      if (x1 - x0 < 4 || y1 - y0 < 4) return { u0: (k % cols) / cols, u1: ((k % cols) + 1) / cols, v0: 1 - (Math.floor(k / cols) + 1) / rows, v1: 1 - Math.floor(k / cols) / rows };
+      return { u0: x0 / atlas.width, u1: x1 / atlas.width, v0: 1 - y1 / atlas.height, v1: 1 - y0 / atlas.height };
+    };
+    const rF = rectOf(0, boxUV.bbF, boxUV.front);
+    const rS = rectOf(1, boxUV.bbS, boxUV.side >= 0 ? boxUV.side : boxUV.front);
+    // flat swatch for lid and base: the average colour inside the front silhouette
+    let col3 = [200, 190, 178];
+    try {
+      const ph = src[sideIdx[toNorm(boxUV.front)]];
+      const st = norm[toNorm(boxUV.front)];
+      const cg = ph.canvas.getContext("2d");
+      const px0 = Math.max(0, Math.round(st.cx - 40)); const py0 = Math.max(0, Math.round(st.maxy - 60));
+      const dat = cg.getImageData(px0, py0, Math.min(80, ph.canvas.width - px0), Math.min(60, ph.canvas.height - py0)).data;
+      let r = 0; let g2 = 0; let b2 = 0; let n2 = 0;
+      for (let i = 0; i < dat.length; i += 32) { if (dat[i + 3] < 200) continue; r += dat[i]; g2 += dat[i + 1]; b2 += dat[i + 2]; n2 += 1; }
+      if (n2 > 20) col3 = [Math.round(r / n2), Math.round(g2 / n2), Math.round(b2 / n2)];
+    } catch (e) { /* keep the default */ }
+    const c2 = 2 % cols; const r2 = Math.floor(2 / cols);
+    ag.setTransform(1, 0, 0, 1, 0, 0);
+    ag.fillStyle = "rgb(" + col3[0] + "," + col3[1] + "," + col3[2] + ")";
+    ag.fillRect(c2 * cell, r2 * cell, cell, cell);
+    textured += 1;
+    const rT = { u0: (c2 + 0.25) / cols, u1: (c2 + 0.75) / cols, v0: 1 - (r2 + 0.75) / rows, v1: 1 - (r2 + 0.25) / rows };
+    const bm2 = boxGeometry(boxUV.W, boxUV.H, boxUV.D, rF, rS, rT);
+    mesh = bm2;
+    window.__m360.hullTris = bm2.indices.length / 3;
+    window.__m360.tris = bm2.indices.length / 3;
+    window.__m360.faceRect = [+(rF.u1 - rF.u0).toFixed(3), +(rF.v1 - rF.v0).toFixed(3)];
   }
   if (window.__m360) window.__m360.textured = textured;
   if (!isHull && !isBox && mesh.uvs) {
