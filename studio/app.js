@@ -838,6 +838,7 @@ async function run360(files) {
   const sideDominance = hl && hr ? Math.max(hl, hr) / Math.min(hl, hr) : (hl || hr ? 99 : 0);
   const hasHandle0 = handleArea0 > bodyArea0 * 0.045 && sideDominance >= 3;
   let mesh;
+  let boxUV = null;
   if (!confident || USE_DEPTH) {
     // the silhouette does not agree across views, so this is not a simple solid of
     // revolution. Revolving it anyway is what turned a chair into a vase: carve the
@@ -869,7 +870,6 @@ async function run360(files) {
     const boxLike = planCv >= 0.25 && (topRectFill >= 0.85 || frFill >= 0.88);
     if (window.__m360) { window.__m360.topRectFill = +topRectFill.toFixed(2); window.__m360.sideFill = +frFill.toFixed(2); window.__m360.boxLike = boxLike; }
     let fused = null;
-    let boxUV = null;
     if (USE_PICK && boxLike) {
       // front = the widest side view; side = the one closest to a right angle from it
       const fr = frPick;
@@ -2017,6 +2017,7 @@ function startPipeline(picked) {
     run360(list).catch((e) => {
       // never swap the result silently: say what the 360 pass hit, then fall back
       const msg = "360: " + (e && e.message ? e.message : e);
+      window.__errStack = e && e.stack ? String(e.stack).slice(0, 400) : "";
       run(list[0]).finally(() => { $("err").hidden = false; $("err").textContent = msg; });
     });
   }
